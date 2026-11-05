@@ -7,6 +7,10 @@ import { JsVst } from './vstbridge.js'
 
 /** 画面を描き直す間隔（ミリ秒） */
 const FRAME_MS = 33
+/** 操作がないときの間隔（ミリ秒）。メーターなどの動きが見える程度に空ける */
+const IDLE_MS = 100
+/** 最後の操作からこの間は細かく描く（ミリ秒） */
+const ACTIVE_MS = 1500
 /** 閉じた画面を開いたまま残しておく数。次に開くときに DLL の立ち上げ直しを省く */
 const KEEP_MAX = 4
 /** 閉じた画面を使わないまま残しておく時間（ミリ秒）。過ぎたら閉じてメモリを返す */
@@ -93,6 +97,12 @@ export async function mountVstGui(pkg: PluginPackage, el: HTMLElement, values: R
   el.appendChild(canvas)
 
   let dead = false
+  /** 続けて失敗した回数。成功すれば戻す */
+  let errors = 0
+  /** 最後に操作した時刻。操作の直後は細かく描き、そうでなければ間隔を空ける */
+  let active = 0
+  /** 画面のつまみを押している間 true */
+  let pressed = false
   /** キャンバスの座標（画面の大きさに合わせて拡大縮小されても、DLL の座標に直す） */
   const pos = (e: PointerEvent): [number, number] => {
     const r = canvas.getBoundingClientRect()
@@ -103,30 +113,63 @@ export async function mountVstGui(pkg: PluginPackage, el: HTMLElement, values: R
   const safe = (operation: string, f: () => void) => {
     try {
       f()
+      errors = 0
     } catch (error) {
-      // エミュレーターが対応していない処理で止まったら、画面を止める（音は別のインスタンスなので影響しない）
-      if (!dead) console.error('VST editor stopped after an emulator error', { id: pkg.manifest.id, operation, error })
-      dead = true
+      // 対応していない処理で 1 回失敗しても操作を止めない。続けて失敗したときだけ画面を止める（音は別のインスタンスなので影響しない）
+      console.error('VST editor error', { id: pkg.manifest.id, operation, error })
+      if (++errors >= 5) dead = true
     }
   }
-  canvas.onpointerdown = (e) => {
-    canvas.setPointerCapture(e.pointerId)
+  const up = (e: PointerEvent) => {
+    if (!pressed) return
+    pressed = false
     const [x, y] = pos(e)
+    safe('pointer up', () => vst.editorMouse(0x202, x, y, keys(e, false)))
+  }
+  canvas.onpointerdown = (e) => {
+    if (e.button !== 0) return
+    canvas.setPointerCapture(e.pointerId)
+    pressed = true
+    active = performance.now()
+    const [x, y] = pos(e)
+    last = `${x},${y}`
     safe('pointer down', () => vst.editorMouse(0x201, x, y, keys(e, true)))
   }
   canvas.onpointermove = (e) => {
     const [x, y] = pos(e)
     if (`${x},${y}` === last) return
     last = `${x},${y}`
-    safe('pointer move', () => vst.editorMouse(0x200, x, y, keys(e, (e.buttons & 1) === 1)))
+    active = performance.now()
+    safe('pointer move', () => vst.editorMouse(0x200, x, y, keys(e, pressed)))
   }
-  canvas.onpointerup = (e) => {
-    const [x, y] = pos(e)
-    safe('pointer up', () => vst.editorMouse(0x202, x, y, keys(e, false)))
+  canvas.onpointerup = up
+  // 窓の外で離した、取り消された、キャプチャを失ったときも離したことにする（押したままの状態を残さない）
+  canvas.onpointercancel = up
+  canvas.onlostpointercapture = up
+
+  /** 前に描いた画面。変わっていなければ描き直さない */
+  let prev: Uint32Array | null = null
+  const draw = () => {
+    const px = vst.editorFrame()
+    if (!px) return
+    const now = new Uint32Array(px.buffer as ArrayBuffer, px.byteOffset, px.length >> 2)
+    if (prev && prev.length === now.length) {
+      let i = 0
+      while (i < now.length && prev[i] === now[i]) i++
+      if (i === now.length) return
+    }
+    prev = now
+    g.putImageData(new ImageData(new Uint8ClampedArray(px.buffer as ArrayBuffer, px.byteOffset, px.length), w, h), 0, 0)
   }
 
-  const timer = setInterval(() => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const tick = () => {
     if (dead) return
+    // 見えていない間は止める（ダイアログの裏、別のタブ）
+    if (!canvas.isConnected || canvas.ownerDocument.hidden) {
+      timer = setTimeout(tick, IDLE_MS)
+      return
+    }
     safe('editor idle and render', () => {
       vst.editorIdle()
       const ch = vst.editorChanges()
@@ -137,10 +180,11 @@ export async function mountVstGui(pkg: PluginPackage, el: HTMLElement, values: R
           onChange(p.id, ch[i + 1])
         }
       }
-      const px = vst.editorFrame()
-      if (px) g.putImageData(new ImageData(new Uint8ClampedArray(px.buffer as ArrayBuffer, px.byteOffset, px.length), w, h), 0, 0)
+      draw()
     })
-  }, FRAME_MS)
+    timer = setTimeout(tick, pressed || performance.now() - active < ACTIVE_MS ? FRAME_MS : IDLE_MS)
+  }
+  timer = setTimeout(tick, FRAME_MS)
 
   return {
     size: [w, h],
@@ -163,7 +207,7 @@ export async function mountVstGui(pkg: PluginPackage, el: HTMLElement, values: R
       )
     },
     dispose() {
-      clearInterval(timer)
+      clearTimeout(timer)
       canvas.remove()
       // 止まった画面は残さない
       if (dead) release(kept)
