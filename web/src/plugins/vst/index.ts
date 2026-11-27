@@ -265,6 +265,7 @@ export async function vstPackageWith(wasm: ArrayBuffer, dll: ArrayBuffer, fileNa
       params,
       processor: 'processor.js',
       lang,
+      vst: { file: fileName.split(/[\\/]/).pop() || fileName, uniqueId: vst.uniqueId() },
     }
     // 量れなかったとき（処理で落ちる）は目安を出さない
     let load: number | undefined
