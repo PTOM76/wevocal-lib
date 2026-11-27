@@ -95,6 +95,22 @@ export class JsVst {
         return v1;
     }
     /**
+     * 状態の塊（effGetChunk の全体）。塊を使わないプラグインは undefined（つまみの値で足りる）
+     * @returns {Uint8Array | undefined}
+     */
+    getChunk() {
+        const ret = wasm.jsvst_getChunk(this.__wbg_ptr);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
      * @param {number} index
      * @returns {number}
      */
@@ -272,6 +288,18 @@ export class JsVst {
         }
     }
     /**
+     * 状態の塊を戻す（effSetChunk の全体）
+     * @param {Uint8Array} data
+     */
+    setChunk(data) {
+        const ptr0 = passArray8ToWasm0(data, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.jsvst_setChunk(this.__wbg_ptr, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * JIT で変換しない命令の名前（カンマ区切り、小文字。例 "bts,imul"。JIT の不具合を命令の種類で切り分けるため。調査用）
      * @param {string} names
      */
@@ -303,6 +331,17 @@ export class JsVst {
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
+    }
+    /**
+     * プラグインの識別番号（AEffect.uniqueID）
+     * @returns {number}
+     */
+    uniqueId() {
+        const ret = wasm.jsvst_uniqueId(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] >>> 0;
     }
 }
 if (Symbol.dispose) JsVst.prototype[Symbol.dispose] = JsVst.prototype.free;

@@ -34,6 +34,10 @@ export class JsVst {
      * 画面を開く。[幅, 高さ]
      */
     editorOpen(): Int32Array;
+    /**
+     * 状態の塊（effGetChunk の全体）。塊を使わないプラグインは undefined（つまみの値で足りる）
+     */
+    getChunk(): Uint8Array | undefined;
     getParam(index: number): number;
     /**
      * 画面を持つか
@@ -69,6 +73,10 @@ export class JsVst {
      */
     sendMidi(status: number, data1: number, data2: number, delta: number): void;
     /**
+     * 状態の塊を戻す（effSetChunk の全体）
+     */
+    setChunk(data: Uint8Array): void;
+    /**
      * JIT で変換しない命令の名前（カンマ区切り、小文字。例 "bts,imul"。JIT の不具合を命令の種類で切り分けるため。調査用）
      */
     setJitDeny(names: string): void;
@@ -81,6 +89,10 @@ export class JsVst {
      */
     setJit(on: boolean): void;
     setParam(index: number, value: number): void;
+    /**
+     * プラグインの識別番号（AEffect.uniqueID）
+     */
+    uniqueId(): number;
     /**
      * 32 ビットの DLL か
      */
@@ -131,6 +143,7 @@ export interface InitOutput {
     readonly jsvst_editorIdle: (a: number) => [number, number];
     readonly jsvst_editorMouse: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly jsvst_editorOpen: (a: number) => [number, number, number, number];
+    readonly jsvst_getChunk: (a: number) => [number, number, number, number];
     readonly jsvst_getParam: (a: number, b: number) => [number, number, number];
     readonly jsvst_hasEditor: (a: number) => number;
     readonly jsvst_is32bit: (a: number) => number;
@@ -145,10 +158,12 @@ export interface InitOutput {
     readonly jsvst_paramName: (a: number, b: number) => [number, number, number, number];
     readonly jsvst_process: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly jsvst_sendMidi: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly jsvst_setChunk: (a: number, b: number, c: number) => [number, number];
     readonly jsvst_setJit: (a: number, b: number) => void;
     readonly jsvst_setJitDeny: (a: number, b: number, c: number) => void;
     readonly jsvst_setJitThreshold: (a: number, b: number) => void;
     readonly jsvst_setParam: (a: number, b: number, c: number) => [number, number];
+    readonly jsvst_uniqueId: (a: number) => [number, number, number];
     readonly jsvstloader_finish: (a: number) => [number, number, number];
     readonly jsvstloader_new: (a: number, b: number) => [number, number, number];
     readonly jsvstloader_step: (a: number, b: number) => [number, number, number];
