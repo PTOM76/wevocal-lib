@@ -58,7 +58,7 @@ class VstProcessor extends AudioWorkletProcessor {
       this.offline = !!o.offline
     } catch (e) {
       this.failed = true
-      this.port.postMessage({ __wevocalError: String(e) })
+      this.port.postMessage({ __wevocalError: 'init: ' + String(e) })
     }
     // 外されたら、止まっていない VST を置き場に戻す（つまみは次の process で全部渡し直す）
     this.port.addEventListener('message', (e) => {
@@ -73,7 +73,7 @@ class VstProcessor extends AudioWorkletProcessor {
           this.loader = new JsVstLoader(new Uint8Array(this.dll))
         } catch (err) {
           this.failed = true
-          this.port.postMessage({ __wevocalError: String(err) })
+          this.port.postMessage({ __wevocalError: 'reload: ' + String(err) })
         }
         return
       }
@@ -112,7 +112,7 @@ class VstProcessor extends AudioWorkletProcessor {
       res = this.vst.process(chans, n)
     } catch (e) {
       this.failed = true
-      this.port.postMessage({ __wevocalError: String(e) })
+      this.port.postMessage({ __wevocalError: 'process: ' + String(e) })
       for (let c = 0; c < out.length; c++) if (inp[c]) out[c].set(inp[c])
       return true
     }
@@ -192,7 +192,7 @@ class VstProcessor extends AudioWorkletProcessor {
     } catch (e) {
       this.failed = true
       this.loader = null
-      this.port.postMessage({ __wevocalError: String(e) })
+      this.port.postMessage({ __wevocalError: 'load: ' + String(e) })
     }
   }
 }
