@@ -28,7 +28,7 @@ export const eqRange = (eq: TrackEq): EqRange => eq.range ?? 12
 export const setEqRange = (eq: TrackEq, range: EqRange): TrackEq => ({ ...eq, range, gains: eq.gains.map((g) => Math.max(-range, Math.min(range, g))) })
 
 /** 帯ごとの中心の周波数（10 帯は 1 オクターブごと、31 帯は 1/3 オクターブごと。ISO の中心周波数） */
-const FREQS: Record<EqBands, readonly number[]> = {
+export const FREQS: Record<EqBands, readonly number[]> = {
   10: [31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000],
   31: [
     20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000,
@@ -37,7 +37,7 @@ const FREQS: Record<EqBands, readonly number[]> = {
 }
 
 /** 帯の幅（Q）。隣の帯と半分ほど重なる値 */
-const Q: Record<EqBands, number> = { 10: 1.41, 31: 4.32 }
+export const Q: Record<EqBands, number> = { 10: 1.41, 31: 4.32 }
 
 export const eqFreqs = (bands: EqBands) => FREQS[bands]
 
