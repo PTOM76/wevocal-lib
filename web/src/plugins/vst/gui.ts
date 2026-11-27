@@ -208,6 +208,11 @@ export async function mountVstGui(pkg: PluginPackage, el: HTMLElement, values: R
     },
     dispose() {
       clearTimeout(timer)
+      // 押したまま閉じたときは離したことにする（残した画面を次に開いたとき、ドラッグの途中のままにしない）
+      if (pressed) {
+        pressed = false
+        safe('pointer up on close', () => vst.editorMouse(0x202, 0, 0, 0))
+      }
       canvas.remove()
       // 止まった画面は残さない
       if (dead) release(kept)
