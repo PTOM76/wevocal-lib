@@ -43,6 +43,9 @@ class VstProcessor extends AudioWorkletProcessor {
     this.loadN = 0
     this.loadT0 = 0
     this.failed = false
+    // 状態の塊（FX の項目の state。base64）。VST の準備ができたら戻す（ほかの DAW から読んだ、塊でしか状態を持たない VST のため）
+    this.state = typeof o.state === 'string' ? o.state : ''
+    this.chunk = decodeState(this.state)
     // 置き場は AudioContext の中で共有なので、プラグインごとに分ける
     const pools = (globalThis.__wevocalVstPool ||= {})
     const pool = (pools[${JSON.stringify(id)}] ||= [])
@@ -62,6 +65,12 @@ class VstProcessor extends AudioWorkletProcessor {
     }
     // 外されたら、止まっていない VST を置き場に戻す（つまみは次の process で全部渡し直す）
     this.port.addEventListener('message', (e) => {
+      // ホストで状態が変わった（元に戻すなど）。次の process で戻す
+      if (e.data && typeof e.data.__wevocalSetState === 'string') {
+        this.state = e.data.__wevocalSetState
+        this.chunk = decodeState(this.state)
+        return
+      }
       // オフからオンに戻されたとき、止まっていれば（素通しになっていれば）DLL を読み込み直して試す
       if (e.data && e.data.__wevocalRetry && this.failed && this.dll) {
         this.failed = false
@@ -69,6 +78,7 @@ class VstProcessor extends AudioWorkletProcessor {
         this.snap = null
         this.rs = null
         this.last.fill(NaN)
+        this.chunk = decodeState(this.state)
         try {
           this.loader = new JsVstLoader(new Uint8Array(this.dll))
         } catch (err) {
@@ -98,6 +108,16 @@ class VstProcessor extends AudioWorkletProcessor {
     if (this.failed || !this.vst) {
       for (let c = 0; c < out.length; c++) if (inp[c]) out[c].set(inp[c])
       return true
+    }
+    // 状態の塊を戻す（つまみの値は、そのあとで全部渡し直す）
+    if (this.chunk) {
+      try {
+        this.vst.setChunk(this.chunk)
+      } catch (e) {
+        this.port.postMessage({ __wevocalError: 'state: ' + String(e) })
+      }
+      this.chunk = null
+      this.last.fill(NaN)
     }
     for (let i = 0; i < this.ids.length; i++) {
       const v = parameters[this.ids[i]][0]
@@ -195,6 +215,26 @@ class VstProcessor extends AudioWorkletProcessor {
       this.port.postMessage({ __wevocalError: 'load: ' + String(e) })
     }
   }
+}
+// 状態（base64）をバイト列にする。空か読めなければ null（AudioWorklet には atob が無いので自前で読む）
+function decodeState(s) {
+  if (!s) return null
+  const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  const out = []
+  let bits = 0
+  let n = 0
+  for (const ch of s) {
+    if (ch === '=') break
+    const v = abc.indexOf(ch)
+    if (v < 0) continue
+    bits = (bits << 6) | v
+    n += 6
+    if (n >= 8) {
+      n -= 8
+      out.push((bits >> n) & 255)
+    }
+  }
+  return out.length ? new Uint8Array(out) : null
 }
 // AudioWorklet には performance が無いことがあるので、無ければ Date で測る
 function currentTimeMs() {

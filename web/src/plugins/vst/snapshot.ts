@@ -1,6 +1,7 @@
 // 読み込みの済んだ VST の、wasm のメモリの写し（プラグインごとに 1 つ、Worker で作る）。先に作る描画や書き出しの processor は、DLL を読み込み直さずにこれから戻す
 import type { PluginPackage } from '../external'
 import type { SnapshotMessage, SnapshotRequest, VstSnapshot } from './snapshotWorker'
+import type { ChunkMessage, ChunkRequest } from './chunkWorker'
 
 export type { VstSnapshot }
 
@@ -51,3 +52,21 @@ export function vstSnapshot(pkg: PluginPackage): Promise<VstSnapshot | null> {
 
 /** できていれば写しを返す（待たない） */
 export const readySnapshot = (pkg: PluginPackage): VstSnapshot | null => done.get(`${pkg.manifest.id}@${pkg.manifest.version}`) ?? null
+
+/** 状態の塊（chunk）を戻したときのつまみの値（Worker で DLL を読み込む）。読めなければ null */
+export function vstParamsFromChunk(pkg: PluginPackage, chunk: Uint8Array): Promise<number[] | null> {
+  return new Promise((resolve) => {
+    if (!pkg.wasm || !pkg.dll || typeof Worker === 'undefined') return resolve(null)
+    const worker = new Worker(new URL('./chunkWorker.ts', import.meta.url), { type: 'module' })
+    const finish = (v: number[] | null) => {
+      worker.terminate()
+      resolve(v)
+    }
+    worker.onmessage = (e: MessageEvent<ChunkMessage>) => {
+      if (!e.data.ok) console.warn(`plugin ${pkg.manifest.id}: chunk params failed`, e.data.error)
+      finish(e.data.ok ? e.data.params : null)
+    }
+    worker.onerror = () => finish(null)
+    worker.postMessage({ wasm: pkg.wasm.slice(0), dll: pkg.dll.slice(0), chunk } satisfies ChunkRequest)
+  })
+}
