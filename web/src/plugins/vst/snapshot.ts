@@ -4,6 +4,19 @@ import type { SnapshotMessage, SnapshotRequest, VstSnapshot } from './snapshotWo
 
 export type { VstSnapshot }
 
+/**
+ * 写しの中身を SharedArrayBuffer に移す（使えるときだけ。crossOriginIsolated のページ）。
+ * processor の作成（processorOptions）や Worker へ渡すたびに中身が複製されず、同じメモリを指すだけになる（先に作る描画のかたまりごとに数 MB〜数十 MB を写していた）
+ */
+function share(s: VstSnapshot): VstSnapshot {
+  if (typeof SharedArrayBuffer === 'undefined' || !globalThis.crossOriginIsolated) return s
+  const data = new SharedArrayBuffer(s.data.byteLength)
+  new Uint8Array(data).set(new Uint8Array(s.data))
+  const pages = new Uint32Array(new SharedArrayBuffer(s.pages.byteLength))
+  pages.set(s.pages)
+  return { ...s, data, pages }
+}
+
 const made = new Map<string, Promise<VstSnapshot | null>>()
 const done = new Map<string, VstSnapshot | null>()
 
@@ -22,7 +35,7 @@ export function vstSnapshot(pkg: PluginPackage): Promise<VstSnapshot | null> {
       }
       worker.onmessage = (e: MessageEvent<SnapshotMessage>) => {
         if (!e.data.ok) console.warn(`plugin ${pkg.manifest.id}: snapshot failed`, e.data.error)
-        finish(e.data.ok ? e.data.snap : null)
+        finish(e.data.ok ? share(e.data.snap) : null)
       }
       worker.onerror = (e) => {
         console.warn(`plugin ${pkg.manifest.id}: snapshot failed`, e.message)

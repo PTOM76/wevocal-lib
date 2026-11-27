@@ -12,7 +12,8 @@ export interface SnapshotRequest {
 export interface VstSnapshot {
   size: number
   pages: Uint32Array
-  data: ArrayBuffer
+  /** ページでは、使えるときは SharedArrayBuffer（snapshot.ts の share） */
+  data: ArrayBuffer | SharedArrayBuffer
   ptr: number
   refs: number
 }
