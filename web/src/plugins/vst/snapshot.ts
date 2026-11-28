@@ -53,20 +53,26 @@ export function vstSnapshot(pkg: PluginPackage): Promise<VstSnapshot | null> {
 /** できていれば写しを返す（待たない） */
 export const readySnapshot = (pkg: PluginPackage): VstSnapshot | null => done.get(`${pkg.manifest.id}@${pkg.manifest.version}`) ?? null
 
-/** 状態の塊（chunk）を戻したときのつまみの値（Worker で DLL を読み込む）。読めなければ null */
-export function vstParamsFromChunk(pkg: PluginPackage, chunk: Uint8Array): Promise<number[] | null> {
+/** Worker で DLL を読み込み、塊を戻すかつまみを渡したあとの結果を受け取る */
+function askChunk(pkg: PluginPackage, req: Omit<ChunkRequest, 'wasm' | 'dll'>, what: string): Promise<Extract<ChunkMessage, { ok: true }> | null> {
   return new Promise((resolve) => {
     if (!pkg.wasm || !pkg.dll || typeof Worker === 'undefined') return resolve(null)
     const worker = new Worker(new URL('./chunkWorker.ts', import.meta.url), { type: 'module' })
-    const finish = (v: number[] | null) => {
+    const finish = (v: Extract<ChunkMessage, { ok: true }> | null) => {
       worker.terminate()
       resolve(v)
     }
     worker.onmessage = (e: MessageEvent<ChunkMessage>) => {
-      if (!e.data.ok) console.warn(`plugin ${pkg.manifest.id}: chunk params failed`, e.data.error)
-      finish(e.data.ok ? e.data.params : null)
+      if (!e.data.ok) console.warn(`plugin ${pkg.manifest.id}: ${what} failed`, e.data.error)
+      finish(e.data.ok ? e.data : null)
     }
     worker.onerror = () => finish(null)
-    worker.postMessage({ wasm: pkg.wasm.slice(0), dll: pkg.dll.slice(0), chunk } satisfies ChunkRequest)
+    worker.postMessage({ wasm: pkg.wasm.slice(0), dll: pkg.dll.slice(0), ...req } satisfies ChunkRequest)
   })
 }
+
+/** 状態の塊（chunk）を戻したときのつまみの値（Worker で DLL を読み込む）。読めなければ null */
+export const vstParamsFromChunk = (pkg: PluginPackage, chunk: Uint8Array): Promise<number[] | null> => askChunk(pkg, { chunk }, 'chunk params').then((r) => r?.params ?? null)
+
+/** つまみの値を渡したときの状態の塊（VST3 の状態、塊を使う VST2）。塊を使わない VST や読めないときは null */
+export const vstChunkFromParams = (pkg: PluginPackage, params: number[]): Promise<Uint8Array | null> => askChunk(pkg, { params }, 'params chunk').then((r) => r?.chunk ?? null)

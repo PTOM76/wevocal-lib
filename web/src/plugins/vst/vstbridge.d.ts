@@ -10,6 +10,10 @@ export class JsVst {
      */
     afterRestore(): void;
     /**
+     * VST3 のクラスの id（32 桁の 16 進）。VST2 は undefined
+     */
+    classId(): string | undefined;
+    /**
      * jitMisses のために数え始める（調査用。数えると遅くなる）
      */
     countJitMisses(): void;
@@ -140,6 +144,7 @@ export interface InitOutput {
     readonly __wbg_jsvstloader_free: (a: number, b: number) => void;
     readonly jitSelftest: (a: number) => [number, number, number];
     readonly jsvst_afterRestore: (a: number) => void;
+    readonly jsvst_classId: (a: number) => [number, number];
     readonly jsvst_countJitMisses: (a: number) => void;
     readonly jsvst_editorChanges: (a: number) => [number, number];
     readonly jsvst_editorClose: (a: number) => [number, number];

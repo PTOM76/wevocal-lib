@@ -25,6 +25,19 @@ export class JsVst {
         wasm.jsvst_afterRestore(this.__wbg_ptr);
     }
     /**
+     * VST3 のクラスの id（32 桁の 16 進）。VST2 は undefined
+     * @returns {string | undefined}
+     */
+    classId() {
+        const ret = wasm.jsvst_classId(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
      * jitMisses のために数え始める（調査用。数えると遅くなる）
      */
     countJitMisses() {
