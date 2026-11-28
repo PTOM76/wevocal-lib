@@ -141,14 +141,20 @@ class WorkletFx extends FxBase {
   private waiting = false
 
   private attach() {
+    const vst = this.pkg.manifest.format === 'vst'
+    const realtime = this.ctx instanceof AudioContext
+    const snap = vst ? readySnapshot(this.pkg) : null
+    const waitSnap = vst && realtime && !snap && /\.vst3$/i.test(this.pkg.manifest.vst?.file ?? '')
     const node = new AudioWorkletNode(this.ctx, processorName(this.pkg.manifest.id), {
       numberOfInputs: this.sidechainIn ? 2 : 1,
       numberOfOutputs: 1,
       outputChannelCount: [2],
       // offline: 書き出しや先に作る描画（OfflineAudioContext）か。VST はそのとき読み込みを少しずつにせず、最初に済ませる（途中が素通しにならないように）
       // snap: VST の読み込みの済んだ写し（できていれば。DLL を読み込み直さずに戻す）
-      processorOptions: { wasm: this.pkg.wasm, dll: this.pkg.dll, snap: this.pkg.manifest.format === 'vst' ? readySnapshot(this.pkg) : null, sampleRate: this.ctx.sampleRate, state: this.state, offline: !(this.ctx instanceof AudioContext) },
+      // waitSnap: 写しを待つ（VST3 は読み込みを少しずつ進められず、再生中に読み込むと音のスレッドを長く止めるため。待つ間は素通し）
+      processorOptions: { wasm: this.pkg.wasm, dll: this.pkg.dll, snap, waitSnap, sampleRate: this.ctx.sampleRate, state: this.state, offline: !realtime },
     })
+    if (waitSnap) void vstSnapshot(this.pkg).then((s) => node.port.postMessage({ __wevocalSnap: s }))
     this.node = node
     if (this.ctx instanceof AudioContext) {
       countProcessor(1)

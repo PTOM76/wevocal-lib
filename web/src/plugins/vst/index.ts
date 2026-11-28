@@ -56,7 +56,8 @@ class VstProcessor extends AudioWorkletProcessor {
       this.snap = this.vst ? null : o.snap || null
       this.rs = null
       this.wasm = o.wasm
-      if (!this.vst && !this.snap) this.loader = new JsVstLoader(new Uint8Array(o.dll))
+      // 写しを待つとき（再生中の VST3）は読み込まず、届いた写しから戻す（__wevocalSnap）
+      if (!this.vst && !this.snap && !o.waitSnap) this.loader = new JsVstLoader(new Uint8Array(o.dll))
       this.dll = o.dll
       this.offline = !!o.offline
     } catch (e) {
@@ -69,6 +70,20 @@ class VstProcessor extends AudioWorkletProcessor {
       if (e.data && typeof e.data.__wevocalSetState === 'string') {
         this.state = e.data.__wevocalSetState
         this.chunk = decodeState(this.state)
+        return
+      }
+      // 待っていた写しが届いた。作れなかったとき（null）は DLL を読み込む
+      if (e.data && '__wevocalSnap' in e.data) {
+        if (this.vst || this.loader || this.failed) return
+        if (e.data.__wevocalSnap) this.snap = e.data.__wevocalSnap
+        else {
+          try {
+            this.loader = new JsVstLoader(new Uint8Array(this.dll))
+          } catch (err) {
+            this.failed = true
+            this.port.postMessage({ __wevocalError: 'load: ' + String(err) })
+          }
+        }
         return
       }
       // オフからオンに戻されたとき、止まっていれば（素通しになっていれば）DLL を読み込み直して試す
