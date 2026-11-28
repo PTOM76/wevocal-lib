@@ -56,7 +56,9 @@ export async function mountVstGui(pkg: PluginPackage, el: HTMLElement, values: R
   try {
     const key = keyOf(pkg)
     const remote = useWorker ? openRemoteEditor(wasm, key, pkg.dll, ev) : undefined
-    session = remote ? await remote : openEditor(key, pkg.dll, ev)
+    const r = remote ? await remote : 'failed'
+    // Worker が使えない、または Worker の中で開けなかったときは、ページのスレッドで開く
+    session = r === 'failed' ? openEditor(key, pkg.dll, ev) : r
   } catch (error) {
     console.error('Failed to open VST editor', { id: pkg.manifest.id, error })
     return null

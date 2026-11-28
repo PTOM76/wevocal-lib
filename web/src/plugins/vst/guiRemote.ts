@@ -2,7 +2,10 @@
 import type { EditorEvents, EditorSession } from './guiEngine'
 import type { GuiEvent, GuiRequest } from './guiWorker'
 
-type Pending = { ev: EditorEvents; resolve: (s: EditorSession | null) => void }
+/** 開いた結果。failed は Worker の中で開けなかった（ページのスレッドで開き直す） */
+export type RemoteResult = EditorSession | null | 'failed'
+
+type Pending = { ev: EditorEvents; resolve: (s: RemoteResult) => void }
 
 let worker: Worker | null = null
 /** Worker を作れなかった、または壊れた */
@@ -20,7 +23,10 @@ function onEvent(m: GuiEvent) {
     const p = pending.get(m.h)
     if (!p) return
     pending.delete(m.h)
-    if (m.error) console.error('Failed to open VST editor in worker', m.error)
+    if (m.error) {
+      console.warn('Failed to open VST editor in worker; retrying on the page thread', m.error)
+      return p.resolve('failed')
+    }
     if (!m.size) return p.resolve(null)
     live.set(m.h, p.ev)
     const h = m.h
@@ -64,7 +70,7 @@ function ensure(wasm: ArrayBuffer): Worker | null {
     broken = true
     worker?.terminate()
     worker = null
-    pending.forEach((p) => p.resolve(null))
+    pending.forEach((p) => p.resolve('failed'))
     pending.clear()
     live.forEach((ev) => ev.dead())
     live.clear()
@@ -74,7 +80,7 @@ function ensure(wasm: ArrayBuffer): Worker | null {
 }
 
 /** Worker で画面を開く。Worker を使えないときは undefined（呼ぶ側がページのスレッドで開く）。画面を持たない DLL は null */
-export function openRemoteEditor(wasm: ArrayBuffer, key: string, dll: ArrayBuffer, ev: EditorEvents): Promise<EditorSession | null> | undefined {
+export function openRemoteEditor(wasm: ArrayBuffer, key: string, dll: ArrayBuffer, ev: EditorEvents): Promise<RemoteResult> | undefined {
   if (!ensure(wasm)) return undefined
   const h = next++
   return new Promise((resolve) => {
