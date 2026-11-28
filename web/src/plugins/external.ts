@@ -166,6 +166,7 @@ class WorkletFx extends FxBase {
       if (this.ctx instanceof AudioContext) this.onLoad(e.data?.__wevocalLoad)
       if (typeof e.data?.__wevocalState === 'string') this.host.onState?.(e.data.__wevocalState)
       // processor の中で止まった理由（VST の対応していない命令など）。素通しになっている
+      if (e.data?.__wevocalWantSnap) void vstSnapshot(this.pkg).then((s) => node.port.postMessage({ __wevocalSnap: s }))
       if (e.data?.__wevocalError) console.warn(`plugin ${this.pkg.manifest.id}:`, e.data.__wevocalError)
     }
     this.src.connect(node).connect(this.dst)
