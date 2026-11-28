@@ -280,7 +280,7 @@ export async function vstPackageWith(wasm: ArrayBuffer, dll: ArrayBuffer, fileNa
     throw new PluginError('vst', e instanceof Error ? e.message : String(e))
   }
   try {
-    const name = vst.name() || fileName.replace(/\.dll$/i, '')
+    const name = vst.name() || fileName.replace(/\.(dll|vst3)$/i, '')
     const id = `vst.${slug(name)}-${await sha(dll)}`
     const params: PluginManifest['params'] = []
     const lang: Record<string, Record<string, string>> = { ja_jp: { name }, en_us: { name } }

@@ -97,6 +97,10 @@ export class JsVst {
      * 32 ビットの DLL か
      */
     readonly is32bit: boolean;
+    /**
+     * VST3 か
+     */
+    readonly isVst3: boolean;
     readonly numInputs: number;
     readonly numOutputs: number;
     readonly numParams: number;
@@ -147,6 +151,7 @@ export interface InitOutput {
     readonly jsvst_getParam: (a: number, b: number) => [number, number, number];
     readonly jsvst_hasEditor: (a: number) => number;
     readonly jsvst_is32bit: (a: number) => number;
+    readonly jsvst_isVst3: (a: number) => number;
     readonly jsvst_jitCoverage: (a: number) => number;
     readonly jsvst_jitMisses: (a: number) => [number, number];
     readonly jsvst_jitStats: (a: number) => [number, number];

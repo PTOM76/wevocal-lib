@@ -82,9 +82,9 @@ export default function PluginManager(p: PluginManagerProps) {
     setWarning('')
     try {
       const u = url.trim()
-      // .dll で終わる URL は VST として取り込む（試験的機能がオンのとき）
+      // .dll、.vst3 で終わる URL は VST として取り込む（試験的機能がオンのとき）
       // .js で終わる URL は WebAudio Modules として取り込む
-      setPending(p.vst && /\.dll(\?.*)?$/i.test(u) ? await vstPackageFromUrl(u) : /\.m?js(\?.*)?$/i.test(u) ? await wamPackageFromUrl(u) : await fetchPackage(u))
+      setPending(p.vst && /\.(dll|vst3)(\?.*)?$/i.test(u) ? await vstPackageFromUrl(u) : /\.m?js(\?.*)?$/i.test(u) ? await wamPackageFromUrl(u) : await fetchPackage(u))
     } catch (e) {
       setError(errorText(t, e))
     } finally {
@@ -153,7 +153,7 @@ export default function PluginManager(p: PluginManagerProps) {
       </Box>
       {p.vst && (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <input ref={fileInput} type="file" accept=".dll" hidden onChange={(e) => void pickDll(e.target.files?.[0])} />
+          <input ref={fileInput} type="file" accept=".dll,.vst3" hidden onChange={(e) => void pickDll(e.target.files?.[0])} />
           <Button size="small" disabled={busy} onClick={() => fileInput.current?.click()}>
             {t('plugins.vst.pick')}
           </Button>

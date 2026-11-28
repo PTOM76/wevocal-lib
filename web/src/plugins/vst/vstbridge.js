@@ -138,6 +138,14 @@ export class JsVst {
         return ret !== 0;
     }
     /**
+     * VST3 か
+     * @returns {boolean}
+     */
+    get isVst3() {
+        const ret = wasm.jsvst_isVst3(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
      * JIT で実行した命令の割合（調査用。0..1）
      * @returns {number}
      */
