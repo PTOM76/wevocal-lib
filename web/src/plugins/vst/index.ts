@@ -4,7 +4,7 @@
 import { PluginError } from '../validate'
 import type { PluginPackage } from '../external'
 import { processorName, type PluginManifest } from '../../../../plugin-sdk'
-import { JsVst } from './vstbridge.js'
+import { inspectVst, type VstInspection } from './inspect'
 import { loadBridge } from './bridge'
 import { vstProcessorSource } from './processor'
 
@@ -25,17 +25,6 @@ export async function refreshVstPackage(pkg: PluginPackage): Promise<PluginPacka
   return { ...pkg, wasm: await loadBridge(), processor: makeProcessor(pkg.manifest.id, params.map((p) => p.id), params.map((p) => p.default)) }
 }
 
-/** 重さを量る。雑音を 128 サンプルずつ通し、処理にかかった時間 ÷ 音の長さを返す（48 kHz とみなす。始めの数回は除く） */
-function measureLoad(vst: JsVst): number {
-  const n = 128
-  const chans = Array.from({ length: Math.max(1, vst.numInputs) }, () => Float32Array.from({ length: n }, () => Math.random() * 0.2 - 0.1))
-  for (let i = 0; i < 8; i++) vst.process(chans, n)
-  const blocks = 96
-  const t0 = performance.now()
-  for (let i = 0; i < blocks; i++) vst.process(chans, n)
-  return (performance.now() - t0) / 1000 / ((blocks * n) / 48000)
-}
-
 /**
  * DLL からパッケージを作る。DLL でなかった、読み込めなかったときは PluginError('manifest')。
  * 導入するとき 1 回だけ呼ぶ（つまみの数と名前は DLL ごとに違うので、ここで調べて manifest に固定する）
@@ -46,54 +35,42 @@ export async function vstPackage(dll: ArrayBuffer, fileName: string): Promise<Pl
 
 /** 読み込み済みのエミュレーターの wasm（バイト列）を使って作る（vstPackage の中身。テストや Worker から wasm を自分で読むとき） */
 export async function vstPackageWith(wasm: ArrayBuffer, dll: ArrayBuffer, fileName: string): Promise<PluginPackage> {
-  let vst: JsVst
+  // DLL を読み込んで調べるのは Worker（重い DLL で画面を止めない。inspect.ts）
+  let info: VstInspection
   try {
-    vst = new JsVst(new Uint8Array(dll))
+    info = await inspectVst(wasm, dll)
   } catch (e) {
     // DLL でない、エミュレーターが対応していない命令や API を使っている、など。理由をそのまま添える
     console.error('Failed to initialize VST plugin', { fileName, error: e })
     throw new PluginError('vst', e instanceof Error ? e.message : String(e))
   }
-  try {
-    const name = vst.name() || fileName.replace(/\.(dll|vst3)$/i, '')
-    const id = `vst.${slug(name)}-${await sha(dll)}`
-    const params: PluginManifest['params'] = []
-    const lang: Record<string, Record<string, string>> = { ja_jp: { name }, en_us: { name } }
-    for (let i = 0; i < vst.numParams; i++) {
-      const pid = `p${i}`
-      params.push({ id: pid, name: `param.${pid}`, min: 0, max: 1, default: vst.getParam(i), step: 0.001 })
-      const pn = vst.paramName(i)
-      lang.ja_jp[`param.${pid}`] = pn
-      lang.en_us[`param.${pid}`] = pn
-    }
-    const manifest: PluginManifest = {
-      id,
-      api: 1,
-      kind: 'fx',
-      format: 'vst',
-      version: '1.0.0',
-      author: 'VST',
-      name: 'name',
-      // リバーブなどの余韻を書き出しで切らないための長さ（秒）。DLL からは分からないので固定
-      tail: 4,
-      permissions: [],
-      params,
-      processor: 'processor.js',
-      lang,
-      vst: { file: fileName.split(/[\\/]/).pop() || fileName, uniqueId: vst.uniqueId(), ...(vst.classId() ? { cid: vst.classId() } : {}) },
-    }
-    // 量れなかったとき（処理で落ちる）は目安を出さない
-    let load: number | undefined
-    try {
-      load = measureLoad(vst)
-    } catch (error) {
-      console.warn('Failed to measure VST plugin load; continuing without an estimate', { id, name, error })
-      load = undefined
-    }
-    return { manifest, processor: makeProcessor(id, params.map((p) => p.id), params.map((p) => p.default)), wasm, dll, load }
-  } finally {
-    vst.free()
+  const name = info.name || fileName.replace(/\.(dll|vst3)$/i, '')
+  const id = `vst.${slug(name)}-${await sha(dll)}`
+  const params: PluginManifest['params'] = []
+  const lang: Record<string, Record<string, string>> = { ja_jp: { name }, en_us: { name } }
+  info.params.forEach((p, i) => {
+    const pid = `p${i}`
+    params.push({ id: pid, name: `param.${pid}`, min: 0, max: 1, default: p.value, step: 0.001 })
+    lang.ja_jp[`param.${pid}`] = p.name
+    lang.en_us[`param.${pid}`] = p.name
+  })
+  const manifest: PluginManifest = {
+    id,
+    api: 1,
+    kind: 'fx',
+    format: 'vst',
+    version: '1.0.0',
+    author: 'VST',
+    name: 'name',
+    // リバーブなどの余韻を書き出しで切らないための長さ（秒）。DLL からは分からないので固定
+    tail: 4,
+    permissions: [],
+    params,
+    processor: 'processor.js',
+    lang,
+    vst: { file: fileName.split(/[\\/]/).pop() || fileName, uniqueId: info.uniqueId, ...(info.cid ? { cid: info.cid } : {}) },
   }
+  return { manifest, processor: makeProcessor(id, params.map((p) => p.id), params.map((p) => p.default)), wasm, dll, load: info.load }
 }
 
 /** ファイル（File）から */
