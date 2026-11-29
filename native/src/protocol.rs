@@ -7,17 +7,20 @@
 //! - POST /vst/editor/open?id=、/vst/editor/close?id=  プラグインの画面を Windows のウィンドウで開く、閉じる
 //! - GET /vst/changes?id=  画面で動いたつまみ（JSON の [[番号, 値], …]。取ったら消える）
 //! - POST /vst/close?id=
+//! - GET /server（独自のスキームだけ）  音の処理を呼ぶための 127.0.0.1 の窓口（server.rs）の JSON { port, token }
 use crate::vst2::Vst2;
 use http::{Request, Response, StatusCode};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-/// 窓口の状態（読み込んだプラグインと、DLL を置くフォルダー）
 /// UI のスレッドで関数を動かす（アプリが渡す。Tauri の run_on_main_thread）
 pub type RunOnUi = Box<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
 
+/// 窓口の状態（読み込んだプラグインと、DLL を置くフォルダー）
 pub struct Host {
+    /// 127.0.0.1 の窓口（ポート、トークン）
+    server: Mutex<Option<(u16, String)>>,
     plugins: Mutex<HashMap<u32, Arc<Mutex<Vst2>>>>,
     /// UI のスレッドで動かす関数と、画面を前に出すアプリのウィンドウ（HWND）
     ui: Mutex<Option<(Arc<RunOnUi>, isize)>>,
@@ -28,7 +31,7 @@ pub struct Host {
 impl Host {
     /// cache は、中身で渡された DLL を書き出すフォルダー（DLL はディスクからしか読めない）
     pub fn new(cache: PathBuf) -> Host {
-        Host { plugins: Mutex::new(HashMap::new()), ui: Mutex::new(None), next: Mutex::new(1), cache }
+        Host { server: Mutex::new(None), plugins: Mutex::new(HashMap::new()), ui: Mutex::new(None), next: Mutex::new(1), cache }
     }
 
     /// プラグインの画面を開けるようにする（UI のスレッドで動かす関数と、アプリのウィンドウ）
@@ -74,7 +77,27 @@ impl Host {
         }
     }
 
+    /// 127.0.0.1 の窓口を始める（音の処理の呼び出しは、独自のスキームより速いこちらで受ける）
+    pub fn start_server(self: &Arc<Self>) -> Result<(), String> {
+        let s = crate::server::serve(self.clone())?;
+        *self.server.lock().unwrap() = Some(s);
+        Ok(())
+    }
+
+    /// 独自のスキームで受けた要求（/server を含む）
     pub fn handle(&self, req: Request<Vec<u8>>) -> Response<Vec<u8>> {
+        if req.uri().path() == "/server" {
+            let v = match &*self.server.lock().unwrap() {
+                Some((port, token)) => serde_json::json!({ "port": port, "token": token }),
+                None => serde_json::Value::Null,
+            };
+            return Response::builder().header("Access-Control-Allow-Origin", "*").header("Cross-Origin-Resource-Policy", "cross-origin").header("Content-Type", "application/json").body(v.to_string().into_bytes()).unwrap();
+        }
+        self.handle_call(req)
+    }
+
+    /// 要求に答える（独自のスキームと 127.0.0.1 の窓口の両方）
+    pub fn handle_call(&self, req: Request<Vec<u8>>) -> Response<Vec<u8>> {
         let path = req.uri().path().to_string();
         let query: HashMap<String, String> = req.uri().query().unwrap_or("").split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_string(), decode(v))).collect();
         let result = match (req.method().as_str(), path.as_str()) {

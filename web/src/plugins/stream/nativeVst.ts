@@ -1,15 +1,15 @@
 // ネイティブ版で、VST をエミュレーターではなくネイティブ側（wevocal-lib/native）で動かす（先を走る方式の Worker の中から、同期の XHR で呼ぶ）。
 // 呼び出しに数 ms かかるので、まとめて（1024 サンプルなど）送る
-import { NATIVE_BASE } from '../../native'
+import { nativeUrl, type NativeServer } from '../../native'
 
-/** Worker の中で、ネイティブ側で VST を動かすか（画面側が isNative() で調べて渡す） */
-let enabled = false
-export const setNativeVst = (on: boolean) => void (enabled = on)
-export const nativeVstEnabled = () => enabled
+/** Worker の中で、ネイティブ側で VST を動かすときの窓口（画面側が nativeServer() で調べて渡す。null なら使わない） */
+let server: NativeServer | null = null
+export const setNativeVst = (s: NativeServer | null) => void (server = s)
+export const nativeVstEnabled = () => !!server
 
 function post(path: string, body: XMLHttpRequestBodyInit | null, type: XMLHttpRequestResponseType = 'arraybuffer'): XMLHttpRequest {
   const x = new XMLHttpRequest()
-  x.open('POST', NATIVE_BASE + path, false)
+  x.open('POST', nativeUrl(server!, path), false)
   x.responseType = type
   x.send(body)
   if (x.status !== 200) throw new Error(`native ${path}: ${x.status} ${type === 'text' ? x.response : ''}`)
@@ -67,6 +67,6 @@ export class NativeVst {
 
   close() {
     // 閉じるのは待たない
-    void fetch(`${NATIVE_BASE}/vst/close?id=${this.id}`, { method: 'POST' }).catch(() => {})
+    void fetch(nativeUrl(server!, `/vst/close?id=${this.id}`), { method: 'POST' }).catch(() => {})
   }
 }
