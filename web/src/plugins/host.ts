@@ -1,3 +1,5 @@
+import { isNative } from '../native'
+import { NATIVE_DELAY } from './vst/nativeRing'
 // WeVocal プラグインのホスト。標準のプラグインの一覧と、FX の列（トラックに掛けるエフェクトを順につなぐ）
 import { compressorPlugin } from './compressor'
 import { deesserPlugin } from './deesser'
@@ -72,12 +74,14 @@ export const chainTail = (slots: FxSlot[] | undefined, bpm = 120) =>
   )
 
 /** オンのプラグインの遅れの合計（秒）。latency（値で変わるもの）か manifest.latency（サンプル）を足す */
-export const chainLatency = (slots: FxSlot[] | undefined, sampleRate: number) =>
+/** FX の列の遅れ（秒）。realtime は再生か（ネイティブ版の再生では、VST は受け渡し口の分だけ遅れる。nativeRing.ts） */
+export const chainLatency = (slots: FxSlot[] | undefined, sampleRate: number, realtime = false) =>
   (slots ?? [])
     .filter((s) => s.on)
     .reduce((sum, s) => {
       const p = findPlugin(s.plugin)
-      return sum + (p?.latency ? p.latency(s.values) : (p?.manifest.latency ?? 0))
+      const ring = realtime && p?.manifest.format === 'vst' && isNative() ? NATIVE_DELAY : 0
+      return sum + ring + (p?.latency ? p.latency(s.values) : (p?.manifest.latency ?? 0))
     }, 0) / sampleRate
 
 export interface FxChain {
