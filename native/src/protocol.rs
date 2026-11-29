@@ -8,7 +8,9 @@
 //! - GET /vst/changes?id=  画面で動いたつまみ（JSON の [[番号, 値], …]。取ったら消える）
 //! - POST /vst/close?id=
 //! - GET /server（独自のスキームだけ）  音の処理を呼ぶための 127.0.0.1 の窓口（server.rs）の JSON { port, token }
-use crate::vst2::Vst2;
+use crate::plugin::Plugin;
+
+type Shared = Arc<Mutex<Box<dyn Plugin>>>;
 use http::{Request, Response, StatusCode};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -21,7 +23,7 @@ pub type RunOnUi = Box<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
 pub struct Host {
     /// 127.0.0.1 の窓口（ポート、トークン）
     server: Mutex<Option<(u16, String)>>,
-    plugins: Mutex<HashMap<u32, Arc<Mutex<Vst2>>>>,
+    plugins: Mutex<HashMap<u32, Shared>>,
     /// UI のスレッドで動かす関数と、画面を前に出すアプリのウィンドウ（HWND）
     ui: Mutex<Option<(Arc<RunOnUi>, isize)>>,
     next: Mutex<u32>,
@@ -80,7 +82,7 @@ impl Host {
         *self.ui.lock().unwrap() = Some((Arc::new(run), owner));
     }
 
-    fn plugin(&self, q: &HashMap<String, String>) -> Result<(u32, Arc<Mutex<Vst2>>), (StatusCode, String)> {
+    fn plugin(&self, q: &HashMap<String, String>) -> Result<(u32, Shared), (StatusCode, String)> {
         let id: u32 = q.get("id").and_then(|s| s.parse().ok()).unwrap_or(0);
         let p = self.plugins.lock().unwrap().get(&id).cloned().ok_or((StatusCode::NOT_FOUND, format!("no plugin {id}")))?;
         Ok((id, p))
@@ -94,7 +96,7 @@ impl Host {
         if !p.lock().unwrap().has_editor() {
             return Err((StatusCode::UNPROCESSABLE_ENTITY, "no editor".into()));
         }
-        let title = q.get("title").cloned().unwrap_or_else(|| p.lock().unwrap().name.clone());
+        let title = q.get("title").cloned().unwrap_or_else(|| p.lock().unwrap().name());
         run(Box::new(move || {
             let (a, b, c) = (p.clone(), p.clone(), p);
             // 画面の更新は、音の処理が使っている間は飛ばす（UI のスレッドを待たせない）
@@ -218,11 +220,11 @@ impl Host {
         }
     }
 
-    fn with(&self, q: &HashMap<String, String>, f: impl FnOnce(&mut Vst2) -> Result<Vec<u8>, (StatusCode, String)>) -> Result<Vec<u8>, (StatusCode, String)> {
+    fn with(&self, q: &HashMap<String, String>, f: impl FnOnce(&mut dyn Plugin) -> Result<Vec<u8>, (StatusCode, String)>) -> Result<Vec<u8>, (StatusCode, String)> {
         let id: u32 = q.get("id").and_then(|s| s.parse().ok()).unwrap_or(0);
         let p = self.plugins.lock().unwrap().get(&id).cloned().ok_or((StatusCode::NOT_FOUND, format!("no plugin {id}")))?;
         let mut p = p.lock().unwrap();
-        f(&mut p)
+        f(p.as_mut())
     }
 
     fn open(&self, q: &HashMap<String, String>, body: &[u8]) -> Result<Vec<u8>, (StatusCode, String)> {
@@ -243,14 +245,14 @@ impl Host {
                 file
             }
         };
-        let p = Vst2::open(&path, sr, block).map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))?;
+        let mut p = crate::plugin::open(&path, sr, block).map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))?;
         let info = serde_json::json!({
-            "name": p.name,
-            "inputs": p.inputs,
-            "outputs": p.outputs,
-            "params": p.params,
+            "name": p.name(),
+            "inputs": p.inputs(),
+            "outputs": p.outputs(),
+            "params": p.params(),
             "values": (0..p.num_params()).map(|i| p.get_param(i)).collect::<Vec<_>>(),
-            "latency": p.latency,
+            "latency": p.latency(),
         });
         let id = {
             let mut n = self.next.lock().unwrap();
@@ -265,7 +267,7 @@ impl Host {
 }
 
 /// 本文: [u32 n][f32 × n][f32 左][f32 右]。答え: [f32 左][f32 右]
-fn process(p: &mut Vst2, body: &[u8]) -> Vec<u8> {
+fn process(p: &mut dyn Plugin, body: &[u8]) -> Vec<u8> {
     let f = |i: usize| f32::from_le_bytes(body[i * 4..i * 4 + 4].try_into().unwrap());
     if body.len() < 4 {
         return Vec::new();

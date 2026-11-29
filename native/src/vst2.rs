@@ -244,3 +244,54 @@ impl Drop for Vst2 {
         self.dispatch(EFF_CLOSE, 0, 0, std::ptr::null_mut(), 0.0);
     }
 }
+
+impl crate::plugin::Plugin for Vst2 {
+    fn name(&self) -> String {
+        self.name.clone()
+    }
+    fn inputs(&self) -> usize {
+        self.inputs
+    }
+    fn outputs(&self) -> usize {
+        self.outputs
+    }
+    fn params(&self) -> Vec<String> {
+        self.params.clone()
+    }
+    fn latency(&self) -> i32 {
+        self.latency
+    }
+    fn num_params(&self) -> usize {
+        self.params.len()
+    }
+    fn get_param(&mut self, i: usize) -> f32 {
+        Vst2::get_param(self, i)
+    }
+    fn set_param(&mut self, i: usize, v: f32) {
+        Vst2::set_param(self, i, v)
+    }
+    fn get_state(&mut self) -> Option<Vec<u8>> {
+        Vst2::get_state(self)
+    }
+    fn set_state(&mut self, data: &[u8]) {
+        Vst2::set_state(self, data)
+    }
+    fn process(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
+        Vst2::process(self, in_l, in_r, out_l, out_r)
+    }
+    fn has_editor(&self) -> bool {
+        Vst2::has_editor(self)
+    }
+    fn editor_open(&mut self, parent: *mut c_void) -> Option<(i32, i32)> {
+        Vst2::editor_open(self, parent)
+    }
+    fn editor_idle(&mut self) {
+        Vst2::editor_idle(self)
+    }
+    fn editor_close(&mut self) {
+        Vst2::editor_close(self)
+    }
+    fn take_changes(&mut self) -> Vec<(i32, f32)> {
+        Vst2::take_changes(self)
+    }
+}

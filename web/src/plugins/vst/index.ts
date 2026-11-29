@@ -7,6 +7,7 @@ import { processorName, type PluginManifest } from '../../../../plugin-sdk'
 import { inspectVst, type VstInspection } from './inspect'
 import { loadBridge } from './bridge'
 import { vstProcessorSource } from './processor'
+import { isNative, NATIVE_BASE } from '../../native'
 
 /** id に使える形にする */
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'vst'
@@ -38,7 +39,8 @@ export async function vstPackageWith(wasm: ArrayBuffer, dll: ArrayBuffer, fileNa
   // DLL を読み込んで調べるのは Worker（重い DLL で画面を止めない。inspect.ts）
   let info: VstInspection
   try {
-    info = await inspectVst(wasm, dll)
+    // ネイティブ版は、ネイティブ側で開いて調べる（エミュレーターで動かない VST も導入できる）。開けなければエミュレーターで調べる
+    info = (isNative() ? await inspectNative(dll, fileName).catch(() => null) : null) ?? (await inspectVst(wasm, dll))
   } catch (e) {
     // DLL でない、エミュレーターが対応していない命令や API を使っている、など。理由をそのまま添える
     console.error('Failed to initialize VST plugin', { fileName, error: e })
@@ -83,4 +85,13 @@ export async function vstPackageFromUrl(url: string): Promise<PluginPackage> {
   const res = await fetch(new URL(url, location.href)).catch(() => null)
   if (!res?.ok) throw new PluginError('fetch')
   return vstPackage(await res.arrayBuffer(), decodeURIComponent(url.split('/').pop()?.split('?')[0] ?? 'vst.dll'))
+}
+
+/** ネイティブ側で DLL を開いて、名前とつまみを調べる（開いたものはすぐ閉じる） */
+async function inspectNative(dll: ArrayBuffer, fileName: string): Promise<VstInspection> {
+  const r = await fetch(`${NATIVE_BASE}/vst/open?sr=48000&block=1024&name=${encodeURIComponent(fileName)}`, { method: 'POST', body: dll.slice(0) })
+  if (!r.ok) throw new Error(await r.text())
+  const v = (await r.json()) as { id: number; name: string; params: string[]; values: number[] }
+  void fetch(`${NATIVE_BASE}/vst/close?id=${v.id}`, { method: 'POST' }).catch(() => {})
+  return { name: v.name, uniqueId: 0, vst3: /\.vst3$/i.test(fileName), params: v.params.map((name, i) => ({ name, value: v.values[i] ?? 0 })) }
 }
