@@ -26,12 +26,53 @@ pub struct Host {
     ui: Mutex<Option<(Arc<RunOnUi>, isize)>>,
     next: Mutex<u32>,
     cache: PathBuf,
+    /// 32 ビットの VST を動かす子のプロセスの実行ファイルと、動いている子
+    vst32_exe: Mutex<Option<PathBuf>>,
+    vst32: Mutex<Option<Arc<crate::vst32::Child32>>>,
+    /// 子で開いたプラグイン（この窓口の id → 子の id）
+    remote: Mutex<HashMap<u32, u32>>,
 }
 
 impl Host {
     /// cache は、中身で渡された DLL を書き出すフォルダー（DLL はディスクからしか読めない）
     pub fn new(cache: PathBuf) -> Host {
-        Host { server: Mutex::new(None), plugins: Mutex::new(HashMap::new()), ui: Mutex::new(None), next: Mutex::new(1), cache }
+        Host { server: Mutex::new(None), plugins: Mutex::new(HashMap::new()), ui: Mutex::new(None), next: Mutex::new(1), cache, vst32_exe: Mutex::new(None), vst32: Mutex::new(None), remote: Mutex::new(HashMap::new()) }
+    }
+
+    /// 32 ビットの VST を動かす子のプロセスの実行ファイル（wevocal-vst32.exe）
+    pub fn set_vst32(&self, exe: PathBuf) {
+        *self.vst32_exe.lock().unwrap() = Some(exe);
+    }
+
+    /// 127.0.0.1 の窓口の (ポート, トークン)
+    pub fn server_info(&self) -> Option<(u16, String)> {
+        self.server.lock().unwrap().clone()
+    }
+
+    /// 子のプロセス（初めてなら起動する）
+    fn child32(&self) -> Result<Arc<crate::vst32::Child32>, (StatusCode, String)> {
+        let mut g = self.vst32.lock().unwrap();
+        if let Some(c) = &*g {
+            return Ok(c.clone());
+        }
+        let exe = self.vst32_exe.lock().unwrap().clone().ok_or((StatusCode::UNPROCESSABLE_ENTITY, "32 ビットの VST には対応していない".to_string()))?;
+        let owner = self.ui.lock().unwrap().as_ref().map_or(0, |u| u.1);
+        let c = Arc::new(crate::vst32::Child32::spawn(&exe, &self.cache.join("vst32"), owner).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?);
+        *g = Some(c.clone());
+        Ok(c)
+    }
+
+    /// 子で開いたプラグインへの要求を、そのまま子に送る（id を子の id に替える）
+    fn forward(&self, req: &Request<Vec<u8>>, remote_id: u32) -> Response<Vec<u8>> {
+        let path = req.uri().path();
+        let query: String = req.uri().query().unwrap_or("").split('&').filter(|kv| !kv.starts_with("id=") && !kv.starts_with("t=") && !kv.is_empty()).map(|kv| format!("&{kv}")).collect();
+        let target = format!("{path}?id={remote_id}{query}");
+        let result = self.child32().and_then(|c| c.call(req.method().as_str(), &target, req.body()).map_err(|e| (StatusCode::BAD_GATEWAY, e)));
+        let (status, body) = match result {
+            Ok((s, b)) => (StatusCode::from_u16(s).unwrap_or(StatusCode::OK), b),
+            Err((s, m)) => (s, m.into_bytes()),
+        };
+        respond(status, body)
     }
 
     /// プラグインの画面を開けるようにする（UI のスレッドで動かす関数と、アプリのウィンドウ）
@@ -100,6 +141,26 @@ impl Host {
     pub fn handle_call(&self, req: Request<Vec<u8>>) -> Response<Vec<u8>> {
         let path = req.uri().path().to_string();
         let query: HashMap<String, String> = req.uri().query().unwrap_or("").split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_string(), decode(v))).collect();
+        // 子（32 ビット）で開いたプラグインは、子に送る
+        let id: u32 = query.get("id").and_then(|s| s.parse().ok()).unwrap_or(0);
+        let remote = self.remote.lock().unwrap().get(&id).copied();
+        if let Some(r) = remote {
+            let res = self.forward(&req, r);
+            if path == "/vst/close" {
+                self.remote.lock().unwrap().remove(&id);
+            }
+            return res;
+        }
+        // 32 ビットの DLL は、64 ビットのプロセスでは読めないので子に送る（子は 32 ビットなので自分で読む）
+        if cfg!(target_pointer_width = "64") && path == "/vst/open" && req.method() == "POST" {
+            let head = match query.get("path") {
+                Some(p) => crate::vst32::file_head(std::path::Path::new(p)),
+                None => req.body().get(..4096.min(req.body().len())).unwrap_or(&[]).to_vec(),
+            };
+            if crate::vst32::machine(&head) == Some(0x14c) {
+                return self.open32(&req);
+            }
+        }
         let result = match (req.method().as_str(), path.as_str()) {
             ("OPTIONS", _) => Ok(Vec::new()),
             ("POST", "/vst/open") => self.open(&query, req.body()),
@@ -132,14 +193,29 @@ impl Host {
             Ok(b) => (StatusCode::OK, b),
             Err((s, m)) => (s, m.into_bytes()),
         };
-        Response::builder()
-            .status(status)
-            .header("Access-Control-Allow-Origin", "*")
-            .header("Access-Control-Allow-Headers", "*")
-            .header("Cross-Origin-Resource-Policy", "cross-origin")
-            .header("Content-Type", "application/octet-stream")
-            .body(body)
-            .unwrap()
+        respond(status, body)
+    }
+
+    /// 32 ビットの DLL を子で開き、この窓口の id を付けて返す
+    fn open32(&self, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+        let target = format!("/vst/open?{}", req.uri().query().unwrap_or("").split('&').filter(|kv| !kv.starts_with("t=")).collect::<Vec<_>>().join("&"));
+        let result = self.child32().and_then(|c| c.call("POST", &target, req.body()).map_err(|e| (StatusCode::BAD_GATEWAY, e)));
+        match result {
+            Ok((200, body)) => {
+                let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(&body) else { return respond(StatusCode::BAD_GATEWAY, b"bad json".to_vec()) };
+                let remote_id = v["id"].as_u64().unwrap_or(0) as u32;
+                let id = {
+                    let mut n = self.next.lock().unwrap();
+                    *n += 1;
+                    *n - 1
+                };
+                self.remote.lock().unwrap().insert(id, remote_id);
+                v["id"] = id.into();
+                respond(StatusCode::OK, v.to_string().into_bytes())
+            }
+            Ok((s, body)) => respond(StatusCode::from_u16(s).unwrap_or(StatusCode::BAD_GATEWAY), body),
+            Err((s, m)) => respond(s, m.into_bytes()),
+        }
     }
 
     fn with(&self, q: &HashMap<String, String>, f: impl FnOnce(&mut Vst2) -> Result<Vec<u8>, (StatusCode, String)>) -> Result<Vec<u8>, (StatusCode, String)> {
@@ -242,4 +318,15 @@ fn fnv(data: &[u8]) -> u64 {
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
     h
+}
+
+fn respond(status: StatusCode, body: Vec<u8>) -> Response<Vec<u8>> {
+    Response::builder()
+        .status(status)
+        .header("Access-Control-Allow-Origin", "*")
+        .header("Access-Control-Allow-Headers", "*")
+        .header("Cross-Origin-Resource-Policy", "cross-origin")
+        .header("Content-Type", "application/octet-stream")
+        .body(body)
+        .unwrap()
 }

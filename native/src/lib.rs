@@ -3,3 +3,4 @@ pub mod editor;
 pub mod protocol;
 pub mod server;
 pub mod vst2;
+pub mod vst32;
