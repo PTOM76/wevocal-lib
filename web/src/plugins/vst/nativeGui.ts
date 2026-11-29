@@ -1,0 +1,68 @@
+// ネイティブ版で、VST 自身の画面を Windows のウィンドウに出す（wevocal-lib/native の editor.rs）。画面用のインスタンスを音の処理とは別に開き、
+// 画面で動いたつまみは取りに行って onChange で FX の項目に入れ、FX の項目の値は画面用のインスタンスに送る。ダイアログの中には、別のウィンドウで出していることと、前に出すボタンを置く
+import type { GuiHandle } from '../../../../plugin-sdk'
+import type { PluginPackage } from '../external'
+import { NATIVE_BASE } from '../../native'
+
+/** 画面で動いたつまみを取りに行く間隔（ミリ秒） */
+const POLL = 60
+
+const text = () =>
+  document.documentElement.lang.startsWith('ja')
+    ? { shown: 'プラグインの画面を別のウィンドウで表示しています', front: '前に表示' }
+    : { shown: 'The plug-in window is shown separately', front: 'Bring to front' }
+
+/** つまみの値だけを送る（音は送らない）。本文は [u32 n][f32 × n] */
+function sendValues(id: number, values: number[]) {
+  const body = new Float32Array(1 + values.length)
+  new Uint32Array(body.buffer, 0, 1)[0] = values.length
+  body.set(values, 1)
+  return fetch(`${NATIVE_BASE}/vst/process?id=${id}`, { method: 'POST', body })
+}
+
+/** 画面を開く。ネイティブで開けない（VST3、32 ビット、画面が無い）ときは null */
+export async function mountNativeVstGui(pkg: PluginPackage, el: HTMLElement, values: Record<string, number>, onChange: (id: string, value: number) => void): Promise<GuiHandle | null> {
+  if (!pkg.dll) return null
+  const params = pkg.manifest.params
+  const byIndex = (v: Record<string, number>) => params.map((p) => v[p.id] ?? Number.NaN)
+  const name = `${pkg.manifest.id.replace(/[^\w.-]/g, '_')}.dll`
+  const opened = await fetch(`${NATIVE_BASE}/vst/open?sr=48000&block=1024&name=${encodeURIComponent(name)}`, { method: 'POST', body: pkg.dll.slice(0) })
+  if (!opened.ok) return null
+  const { id } = (await opened.json()) as { id: number }
+  const close = () => void fetch(`${NATIVE_BASE}/vst/close?id=${id}`, { method: 'POST' }).catch(() => {})
+  await sendValues(id, byIndex(values))
+  const show = () => fetch(`${NATIVE_BASE}/vst/editor/open?id=${id}&title=${encodeURIComponent(pkg.manifest.lang?.ja_jp?.name ?? pkg.manifest.id)}`, { method: 'POST' })
+  if (!(await show()).ok) {
+    close()
+    return null
+  }
+  // ダイアログの中の表示
+  const t = text()
+  const box = document.createElement('div')
+  box.style.cssText = 'display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:16px;font-size:13px;opacity:0.85'
+  const label = document.createElement('div')
+  label.textContent = t.shown
+  const button = document.createElement('button')
+  button.textContent = t.front
+  button.style.cssText = 'font:inherit;padding:4px 12px;cursor:pointer;background:transparent;color:inherit;border:1px solid currentColor;border-radius:4px'
+  button.onclick = () => void show()
+  box.append(label, button)
+  el.append(box)
+  // 画面で動いたつまみ
+  let alive = true
+  const timer = setInterval(async () => {
+    if (!alive) return
+    const r = await fetch(`${NATIVE_BASE}/vst/changes?id=${id}`).catch(() => null)
+    if (!r?.ok) return
+    for (const [i, v] of (await r.json()) as [number, number][]) if (params[i]) onChange(params[i].id, v)
+  }, POLL)
+  return {
+    update: (v) => void sendValues(id, byIndex(v)).catch(() => {}),
+    dispose: () => {
+      alive = false
+      clearInterval(timer)
+      box.remove()
+      close()
+    },
+  }
+}

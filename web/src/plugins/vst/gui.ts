@@ -5,6 +5,8 @@ import { loadBridge } from './bridge'
 import { releaseEditors } from './guiEngine'
 import { releaseRemoteEditors } from './guiRemote'
 import { mountVstEditor } from './editor'
+import { mountNativeVstGui } from './nativeGui'
+import { isNative } from '../../native'
 
 /** 画面を Worker で動かすか（アプリの設定から渡す。既定は使う） */
 let useWorker = true
@@ -23,6 +25,11 @@ const keyOf = (pkg: PluginPackage) => `${pkg.manifest.id}@${pkg.manifest.version
 
 export async function mountVstGui(pkg: PluginPackage, el: HTMLElement, values: Record<string, number>, onChange: (id: string, value: number) => void): Promise<GuiHandle | null> {
   if (!pkg.dll) return null
+  // ネイティブ版は、Windows のウィンドウにプラグイン自身の画面を出す（開けなければエミュレーターの画面）
+  if (isNative()) {
+    const native = await mountNativeVstGui(pkg, el, values, onChange).catch(() => null)
+    if (native) return native
+  }
   const params = pkg.manifest.params
   const byIndex = (v: Record<string, number>) => params.map((p) => v[p.id])
   const h = await mountVstEditor({ el, wasm: await loadBridge(), dll: pkg.dll, key: keyOf(pkg), values: byIndex(values), onChange: (i, v) => params[i] && onChange(params[i].id, v), worker: useWorker })
