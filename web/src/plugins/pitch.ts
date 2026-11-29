@@ -20,16 +20,16 @@ export const pitchManifest: PluginManifest = {
     { id: 'pitch', name: 'param.pitch', min: -24, max: 24, default: 0, step: 0.01, unit: '' },
     { id: 'formant', name: 'param.formant', min: -12, max: 12, default: 0, step: 0.01, unit: '' },
     { id: 'keep', name: 'param.keep', min: 0, max: 1, default: 1, toggle: true },
-    { id: 'algorithm', name: 'param.algorithm', min: 0, max: 1, default: 0, choices: ['algorithm.pv', 'algorithm.psola'] },
+    { id: 'algorithm', name: 'param.algorithm', min: 0, max: 2, default: 0, choices: ['algorithm.pv', 'algorithm.psola', 'algorithm.hq'] },
   ],
   tail: 0.05,
   processor: 'processor.js',
   lang: {
-    ja_jp: { name: 'WevPitch', description: 'ピッチとフォルマント（声の響き）を、再生中にそのまま変えます。遅れは Phasera で約 16 ミリ秒、Vedict で約 43 ミリ秒です', keywords: 'ピッチ フォルマント ピッチシフト', 'param.pitch': 'ピッチ（半音）', 'param.formant': 'フォルマント（半音）', 'param.keep': 'フォルマントを保持', 'param.algorithm': '処理方式', 'algorithm.pv': 'Phasera', 'algorithm.psola': 'Vedict' },
-    en_us: { name: 'WevPitch', description: 'Changes pitch and formants (vocal tone) live during playback. Latency is about 16 ms with Phasera and 43 ms with Vedict.', 'param.pitch': 'Pitch (semitones)', 'param.formant': 'Formant (semitones)', 'param.keep': 'Keep formant', 'param.algorithm': 'Algorithm', 'algorithm.pv': 'Phasera', 'algorithm.psola': 'Vedict' },
-    ko_kr: { name: 'WevPitch', keywords: '피치 포먼트', 'param.pitch': '피치(반음)', 'param.formant': '포먼트(반음)', 'param.keep': '포먼트 유지', 'param.algorithm': '처리 방식', 'algorithm.pv': 'Phasera', 'algorithm.psola': 'Vedict' },
-    zh_cn: { name: 'WevPitch', keywords: '音高 共振峰', 'param.pitch': '音高（半音）', 'param.formant': '共振峰（半音）', 'param.keep': '保留共振峰', 'param.algorithm': '处理方式', 'algorithm.pv': 'Phasera', 'algorithm.psola': 'Vedict' },
-    zh_tw: { name: 'WevPitch', keywords: '音高 共振峰', 'param.pitch': '音高（半音）', 'param.formant': '共振峰（半音）', 'param.keep': '保留共振峰', 'param.algorithm': '處理方式', 'algorithm.pv': 'Phasera', 'algorithm.psola': 'Vedict' },
+    ja_jp: { name: 'WevPitch', description: 'ピッチとフォルマント（声の響き）を、再生中にそのまま変えます。遅れは Phasera で約 16 ミリ秒、Vedict で約 43 ミリ秒です', keywords: 'ピッチ フォルマント ピッチシフト', 'param.pitch': 'ピッチ（半音）', 'param.formant': 'フォルマント（半音）', 'param.keep': 'フォルマントを保持', 'param.algorithm': '処理方式', 'algorithm.pv': 'Phasera', 'algorithm.psola': 'Vedict', 'algorithm.hq': '高品質（WeVocal Studio の波形ブロックだけのトラック）' },
+    en_us: { name: 'WevPitch', description: 'Changes pitch and formants (vocal tone) live during playback. Latency is about 16 ms with Phasera and 43 ms with Vedict.', 'param.pitch': 'Pitch (semitones)', 'param.formant': 'Formant (semitones)', 'param.keep': 'Keep formant', 'param.algorithm': 'Algorithm', 'algorithm.pv': 'Phasera', 'algorithm.psola': 'Vedict', 'algorithm.hq': 'High quality (WeVocal Studio, audio-only tracks)' },
+    ko_kr: { name: 'WevPitch', keywords: '피치 포먼트', 'param.pitch': '피치(반음)', 'param.formant': '포먼트(반음)', 'param.keep': '포먼트 유지', 'param.algorithm': '처리 방식', 'algorithm.pv': 'Phasera', 'algorithm.psola': 'Vedict', 'algorithm.hq': '고품질 (WeVocal Studio, 오디오만 있는 트랙)' },
+    zh_cn: { name: 'WevPitch', keywords: '音高 共振峰', 'param.pitch': '音高（半音）', 'param.formant': '共振峰（半音）', 'param.keep': '保留共振峰', 'param.algorithm': '处理方式', 'algorithm.pv': 'Phasera', 'algorithm.psola': 'Vedict', 'algorithm.hq': '高品质（WeVocal Studio，仅音频的轨道）' },
+    zh_tw: { name: 'WevPitch', keywords: '音高 共振峰', 'param.pitch': '音高（半音）', 'param.formant': '共振峰（半音）', 'param.keep': '保留共振峰', 'param.algorithm': '處理方式', 'algorithm.pv': 'Phasera', 'algorithm.psola': 'Vedict', 'algorithm.hq': '高品質（WeVocal Studio，僅音訊的軌道）' },
   },
 }
 
@@ -226,7 +226,7 @@ class PitchProcessor extends AudioWorkletProcessor {
     // 包絡を切り離す必要があるのは、包絡の動きがピッチの動きと違うとき
     const useEnv = Math.abs(fratio - ratio) > 1e-4
     const n = input[0].length
-    if (p.algorithm[0] >= 0.5) {
+    if (Math.round(p.algorithm[0]) === 1) {
       // Vedict: 粒の形を変えないので、包絡の倍率は保持なら formant だけ、保持しないならピッチの分も足して粒を縮めて読む
       for (let i = 0; i < n; i++) this.psola.push(input, output, i, ratio, fratio)
       return true
@@ -243,4 +243,4 @@ registerProcessor('wevocal-fx-wevocal-pitch', PitchProcessor)
 `
 
 // 遅れは処理方式で変わる（Vedict は長い）。同じオブジェクトに足す（展開して作り直すとパッケージとの対応が外れ、Studio の先を走る方式の対象にならない）
-export const pitchPlugin: FxPlugin = Object.assign(makeExternalPlugin({ manifest: pitchManifest, processor: PROCESSOR }), { latency: (v: Record<string, number>) => ((v.algorithm ?? 0) >= 0.5 ? PSOLA_LATENCY : (pitchManifest.latency ?? 0)) })
+export const pitchPlugin: FxPlugin = Object.assign(makeExternalPlugin({ manifest: pitchManifest, processor: PROCESSOR }), { latency: (v: Record<string, number>) => (Math.round(v.algorithm ?? 0) === 1 ? PSOLA_LATENCY : (pitchManifest.latency ?? 0)) })
