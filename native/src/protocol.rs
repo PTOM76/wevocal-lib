@@ -4,6 +4,8 @@
 //! - POST /vst/open?sr=&block=&name=  本文は DLL の中身（または ?path= でディスクの場所）。答えは JSON（id、名前、入出力の数、つまみの名前と値、遅れ）
 //! - POST /vst/process?id=  本文は [u32 つまみの数 n][f32 × n つまみの値（NaN は変えない）][f32 左][f32 右]。答えは [f32 左][f32 右]
 //! - GET /vst/state?id=、POST /vst/state?id=  状態（チャンク）を読む、戻す
+//! - POST /vst/editor/open?id=、/vst/editor/close?id=  プラグインの画面を Windows のウィンドウで開く、閉じる
+//! - GET /vst/changes?id=  画面で動いたつまみ（JSON の [[番号, 値], …]。取ったら消える）
 //! - POST /vst/close?id=
 use crate::vst2::Vst2;
 use http::{Request, Response, StatusCode};
@@ -12,8 +14,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 /// 窓口の状態（読み込んだプラグインと、DLL を置くフォルダー）
+/// UI のスレッドで関数を動かす（アプリが渡す。Tauri の run_on_main_thread）
+pub type RunOnUi = Box<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
+
 pub struct Host {
     plugins: Mutex<HashMap<u32, Arc<Mutex<Vst2>>>>,
+    /// UI のスレッドで動かす関数と、画面を前に出すアプリのウィンドウ（HWND）
+    ui: Mutex<Option<(Arc<RunOnUi>, isize)>>,
     next: Mutex<u32>,
     cache: PathBuf,
 }
@@ -21,7 +28,50 @@ pub struct Host {
 impl Host {
     /// cache は、中身で渡された DLL を書き出すフォルダー（DLL はディスクからしか読めない）
     pub fn new(cache: PathBuf) -> Host {
-        Host { plugins: Mutex::new(HashMap::new()), next: Mutex::new(1), cache }
+        Host { plugins: Mutex::new(HashMap::new()), ui: Mutex::new(None), next: Mutex::new(1), cache }
+    }
+
+    /// プラグインの画面を開けるようにする（UI のスレッドで動かす関数と、アプリのウィンドウ）
+    pub fn set_ui(&self, run: RunOnUi, owner: isize) {
+        *self.ui.lock().unwrap() = Some((Arc::new(run), owner));
+    }
+
+    fn plugin(&self, q: &HashMap<String, String>) -> Result<(u32, Arc<Mutex<Vst2>>), (StatusCode, String)> {
+        let id: u32 = q.get("id").and_then(|s| s.parse().ok()).unwrap_or(0);
+        let p = self.plugins.lock().unwrap().get(&id).cloned().ok_or((StatusCode::NOT_FOUND, format!("no plugin {id}")))?;
+        Ok((id, p))
+    }
+
+    /// 画面を開く（UI のスレッドで。開くのは待たない）
+    #[cfg(windows)]
+    fn editor_open(&self, q: &HashMap<String, String>) -> Result<Vec<u8>, (StatusCode, String)> {
+        let (id, p) = self.plugin(q)?;
+        let (run, owner) = self.ui.lock().unwrap().clone().ok_or((StatusCode::SERVICE_UNAVAILABLE, "no ui".to_string()))?;
+        if !p.lock().unwrap().has_editor() {
+            return Err((StatusCode::UNPROCESSABLE_ENTITY, "no editor".into()));
+        }
+        let title = q.get("title").cloned().unwrap_or_else(|| p.lock().unwrap().name.clone());
+        run(Box::new(move || {
+            let (a, b, c) = (p.clone(), p.clone(), p);
+            // 画面の更新は、音の処理が使っている間は飛ばす（UI のスレッドを待たせない）
+            let idle = Box::new(move || {
+                if let Ok(mut g) = b.try_lock() {
+                    g.editor_idle();
+                }
+            });
+            let close = Box::new(move || c.lock().unwrap().editor_close());
+            if let Err(e) = crate::editor::open(id, &title, owner, |hwnd| a.lock().unwrap().editor_open(hwnd), idle, close) {
+                eprintln!("VST editor: {e}");
+            }
+        }));
+        Ok(Vec::new())
+    }
+
+    #[cfg(windows)]
+    fn editor_close(&self, id: u32) {
+        if let Some((run, _)) = self.ui.lock().unwrap().clone() {
+            run(Box::new(move || crate::editor::close(id)));
+        }
     }
 
     pub fn handle(&self, req: Request<Vec<u8>>) -> Response<Vec<u8>> {
@@ -36,8 +86,19 @@ impl Host {
                 p.set_state(req.body());
                 Ok(Vec::new())
             }),
+            #[cfg(windows)]
+            ("POST", "/vst/editor/open") => self.editor_open(&query),
+            #[cfg(windows)]
+            ("POST", "/vst/editor/close") => {
+                self.editor_close(query.get("id").and_then(|s| s.parse().ok()).unwrap_or(0));
+                Ok(Vec::new())
+            }
+            ("GET", "/vst/changes") => self.with(&query, |p| Ok(serde_json::to_vec(&p.take_changes()).unwrap_or_default())),
             ("POST", "/vst/close") => {
                 let id = query.get("id").and_then(|s| s.parse().ok()).unwrap_or(0);
+                // 画面が開いていれば先に閉じる（プラグインを消す前に effEditClose を呼ぶ）。消すのは画面を閉じたあと
+                #[cfg(windows)]
+                self.editor_close(id);
                 self.plugins.lock().unwrap().remove(&id);
                 Ok(Vec::new())
             }

@@ -1,0 +1,110 @@
+//! VST2 の画面を、Windows の本物のウィンドウに出す（effEditOpen）。ウィンドウの操作は UI のスレッドで行う（呼ぶ側が UI のスレッドで呼ぶ）。
+//! 画面の更新（effEditIdle）はウィンドウのタイマーで呼ぶ。ウィンドウを閉じたら effEditClose
+#![cfg(windows)]
+use std::ffi::c_void;
+use std::sync::Mutex;
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+/// 開いている画面（ウィンドウ → プラグインの番号と、effEditIdle などを呼ぶ関数）
+struct Open {
+    hwnd: HWND,
+    id: u32,
+    idle: Box<dyn Fn() + Send>,
+    close: Box<dyn Fn() + Send>,
+}
+unsafe impl Send for Open {}
+
+static OPEN: Mutex<Vec<Open>> = Mutex::new(Vec::new());
+const CLASS: &str = "WeVocalVstEditor\0";
+const TIMER: usize = 1;
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_TIMER => {
+            if let Some(o) = OPEN.lock().unwrap().iter().find(|o| o.hwnd == hwnd) {
+                (o.idle)();
+            }
+            0
+        }
+        WM_CLOSE => {
+            close_window(hwnd);
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+fn close_window(hwnd: HWND) {
+    let o = {
+        let mut list = OPEN.lock().unwrap();
+        let Some(i) = list.iter().position(|o| o.hwnd == hwnd) else { return };
+        list.remove(i)
+    };
+    unsafe { KillTimer(hwnd, TIMER) };
+    (o.close)();
+    unsafe { DestroyWindow(hwnd) };
+}
+
+/// プラグイン id の画面が開いているか
+pub fn is_open(id: u32) -> bool {
+    OPEN.lock().unwrap().iter().any(|o| o.id == id)
+}
+
+/// 画面を閉じる（開いていなければ何もしない）
+pub fn close(id: u32) {
+    let hwnd = OPEN.lock().unwrap().iter().find(|o| o.id == id).map(|o| o.hwnd);
+    if let Some(h) = hwnd {
+        close_window(h);
+    }
+}
+
+/// ウィンドウを作り、open(hwnd) で画面を付ける。open は (幅, 高さ) を返す（大きさが分からなければ None）。owner は前に出すアプリのウィンドウ
+pub fn open(id: u32, title: &str, owner: isize, open: impl FnOnce(*mut c_void) -> Option<(i32, i32)>, idle: Box<dyn Fn() + Send>, close: Box<dyn Fn() + Send>) -> Result<(), String> {
+    if is_open(id) {
+        let hwnd = OPEN.lock().unwrap().iter().find(|o| o.id == id).map(|o| o.hwnd).unwrap();
+        unsafe { SetForegroundWindow(hwnd) };
+        return Ok(());
+    }
+    unsafe {
+        let inst = GetModuleHandleW(std::ptr::null());
+        let class = wide(CLASS);
+        let wc = WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(wndproc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: inst,
+            hIcon: std::ptr::null_mut(),
+            hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
+            hbrBackground: std::ptr::null_mut(),
+            lpszMenuName: std::ptr::null(),
+            lpszClassName: class.as_ptr(),
+        };
+        // 2 回目以降は失敗するが、登録済みなので構わない
+        RegisterClassW(&wc);
+        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        let title = wide(title);
+        let hwnd = CreateWindowExW(0, class.as_ptr(), title.as_ptr(), style, CW_USEDEFAULT, CW_USEDEFAULT, 400, 300, owner as HWND, std::ptr::null_mut(), inst, std::ptr::null());
+        if hwnd.is_null() {
+            return Err("ウィンドウを作れない".into());
+        }
+        let Some((w, h)) = open(hwnd as *mut c_void) else {
+            DestroyWindow(hwnd);
+            return Err("このプラグインは画面を持たない".into());
+        };
+        // 中身の大きさ（w × h）になるよう、枠の分を足す
+        let mut r = RECT { left: 0, top: 0, right: w, bottom: h };
+        AdjustWindowRectEx(&mut r, style, 0, 0);
+        SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER);
+        OPEN.lock().unwrap().push(Open { hwnd, id, idle, close });
+        SetTimer(hwnd, TIMER, 30, None);
+        ShowWindow(hwnd, SW_SHOW);
+    }
+    Ok(())
+}

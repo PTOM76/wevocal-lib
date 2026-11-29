@@ -51,10 +51,23 @@ const EFF_GET_EFFECT_NAME: i32 = 45;
 const EFF_START_PROCESS: i32 = 71;
 const EFF_STOP_PROCESS: i32 = 72;
 const FLAG_PROGRAM_CHUNKS: i32 = 1 << 5;
+const FLAG_HAS_EDITOR: i32 = 1;
+const EFF_EDIT_GET_RECT: i32 = 13;
+const EFF_EDIT_OPEN: i32 = 14;
+const EFF_EDIT_CLOSE: i32 = 15;
+const EFF_EDIT_IDLE: i32 = 19;
+
+/// プラグインの画面で動いたつまみ（AEffect の番地 → (番号, 値)）
+static CHANGES: std::sync::Mutex<std::collections::BTreeMap<usize, Vec<(i32, f32)>>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// 読み込み中のプラグインが呼ぶホストの関数。版（2400）、サンプルレートなど最小限に答える
-unsafe extern "C" fn host_callback(_e: *mut AEffect, opcode: i32, _index: i32, _value: isize, ptr: *mut c_void, _opt: f32) -> isize {
+unsafe extern "C" fn host_callback(e: *mut AEffect, opcode: i32, index: i32, _value: isize, ptr: *mut c_void, opt: f32) -> isize {
     match opcode {
+        // audioMasterAutomate: プラグインの画面でつまみが動いた。画面側が取りに来るまでためる
+        0 => {
+            CHANGES.lock().unwrap().entry(e as usize).or_default().push((index, opt));
+            0
+        }
         1 => 2400, // audioMasterVersion
         // audioMasterGetVendorString、audioMasterGetProductString
         32 | 33 => {
@@ -188,8 +201,44 @@ impl Vst2 {
     }
 }
 
+impl Vst2 {
+    pub fn has_editor(&self) -> bool {
+        (unsafe { (*self.effect).flags } & FLAG_HAS_EDITOR) != 0
+    }
+
+    /// 画面を親のウィンドウ（HWND）に付け、大きさ（幅, 高さ）を返す
+    pub fn editor_open(&mut self, parent: *mut c_void) -> Option<(i32, i32)> {
+        if !self.has_editor() {
+            return None;
+        }
+        self.dispatch(EFF_EDIT_OPEN, 0, 0, parent, 0.0);
+        let mut rect: *mut i16 = std::ptr::null_mut();
+        self.dispatch(EFF_EDIT_GET_RECT, 0, 0, &mut rect as *mut *mut i16 as *mut c_void, 0.0);
+        if rect.is_null() {
+            return Some((400, 300));
+        }
+        // ERect: top, left, bottom, right（16 ビット）
+        let r = unsafe { std::slice::from_raw_parts(rect, 4) };
+        Some(((r[3] - r[1]) as i32, (r[2] - r[0]) as i32))
+    }
+
+    pub fn editor_idle(&mut self) {
+        self.dispatch(EFF_EDIT_IDLE, 0, 0, std::ptr::null_mut(), 0.0);
+    }
+
+    pub fn editor_close(&mut self) {
+        self.dispatch(EFF_EDIT_CLOSE, 0, 0, std::ptr::null_mut(), 0.0);
+    }
+
+    /// 画面で動いたつまみ（前に取ってから）
+    pub fn take_changes(&self) -> Vec<(i32, f32)> {
+        CHANGES.lock().unwrap().remove(&(self.effect as usize)).unwrap_or_default()
+    }
+}
+
 impl Drop for Vst2 {
     fn drop(&mut self) {
+        CHANGES.lock().unwrap().remove(&(self.effect as usize));
         self.dispatch(EFF_STOP_PROCESS, 0, 0, std::ptr::null_mut(), 0.0);
         self.dispatch(EFF_MAINS_CHANGED, 0, 0, std::ptr::null_mut(), 0.0);
         self.dispatch(EFF_CLOSE, 0, 0, std::ptr::null_mut(), 0.0);
