@@ -242,5 +242,5 @@ class PitchProcessor extends AudioWorkletProcessor {
 registerProcessor('wevocal-fx-wevocal-pitch', PitchProcessor)
 `
 
-// 遅れは処理方式で変わる（Vedict は長い）
-export const pitchPlugin: FxPlugin = { ...makeExternalPlugin({ manifest: pitchManifest, processor: PROCESSOR }), latency: (v) => ((v.algorithm ?? 0) >= 0.5 ? PSOLA_LATENCY : (pitchManifest.latency ?? 0)) }
+// 遅れは処理方式で変わる（Vedict は長い）。同じオブジェクトに足す（展開して作り直すとパッケージとの対応が外れ、Studio の先を走る方式の対象にならない）
+export const pitchPlugin: FxPlugin = Object.assign(makeExternalPlugin({ manifest: pitchManifest, processor: PROCESSOR }), { latency: (v: Record<string, number>) => ((v.algorithm ?? 0) >= 0.5 ? PSOLA_LATENCY : (pitchManifest.latency ?? 0)) })
