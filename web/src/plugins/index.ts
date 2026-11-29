@@ -20,4 +20,5 @@ export { EQ_ID, eqPlugin, eqToSlot, slotToEq, eqToValues, valuesToEq } from './e
 export { EQ_PROCESSOR_NAME, EQ_PROCESSOR_SOURCE } from './eqProcessor'
 export { FILTER_PROCESSOR_NAME, FILTER_PROCESSOR_SOURCE } from './filterProcessor'
 export { DELAY_PROCESSOR_NAME, DELAY_PROCESSOR_SOURCE } from './delayProcessor'
+export { CHORUS_PROCESSOR_NAME, CHORUS_PROCESSOR_SOURCE, ENSEMBLE_PROCESSOR_NAME, ENSEMBLE_PROCESSOR_SOURCE } from './ensembleProcessor'
 export { BUILTIN_PROCESSORS, type BuiltinProcessor } from './builtinProcessors'
