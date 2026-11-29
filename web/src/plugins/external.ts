@@ -2,6 +2,8 @@
 import { FxBase, SMOOTH } from '../../../plugin-sdk/FxBase'
 import { addLoadGuard, autoBypassEnabled, clearLoad, countProcessor, loadOf, reportLoad, setOverloaded } from './registry'
 import { mountVstGui } from './vst/gui'
+import { createNativeVstNode, type NativeVstNode } from './vst/nativeRing'
+import { isNative } from '../native'
 import { readySnapshot, vstSnapshot } from './vst/snapshot'
 import { processorName, type FxPlugin, type HostInfo, type PluginManifest } from '../../../plugin-sdk'
 
@@ -124,7 +126,36 @@ class WorkletFx extends FxBase {
     if (pkg.manifest.sidechain) this.sidechainIn = this.track(ctx.createGain())
   }
 
+  /** ネイティブ版の再生で、ネイティブ側で動かしている VST */
+  private native: NativeVstNode | null = null
+
   protected build() {
+    // ネイティブ版の再生（リアルタイム）では、VST をネイティブ側で動かす。作れなければ（VST3、32 ビットなど）エミュレーターで動かす
+    if (this.pkg.manifest.format === 'vst' && this.ctx instanceof AudioContext && isNative()) {
+      this.waiting = true
+      super.setOn(false)
+      void createNativeVstNode(this.ctx, this.pkg, this.state, this.sidechainIn ? 2 : 1).then((n) => {
+        if (this.disposed) return n?.dispose()
+        if (!n) {
+          this.waiting = false
+          this.buildEmulated()
+          if (!this.waiting) super.setOn(this.wanted && !this.overloaded)
+          return
+        }
+        this.waiting = false
+        this.native = n
+        this.node = n.node
+        if (this.sidechainIn) this.sidechainIn.connect(n.node, 0, 1)
+        this.src.connect(n.node).connect(this.dst)
+        this.apply(this.latest, this.ctx.currentTime)
+        super.setOn(this.wanted && !this.overloaded)
+      })
+      return
+    }
+    this.buildEmulated()
+  }
+
+  private buildEmulated() {
     // 読み込み済みならその場でつなぐ。まだなら、読み込みが終わるまで素通しにしておく
     if (ready.get(this.ctx)?.has(moduleKey(this.pkg))) this.attach()
     else {
@@ -242,6 +273,7 @@ class WorkletFx extends FxBase {
     this.disposed = true
     if (this.node && this.ctx instanceof AudioContext) countProcessor(-1)
     this.dropGuard?.()
+    this.native?.dispose()
     this.node?.port.postMessage({ __wevocalDispose: true })
     this.node?.disconnect()
     super.dispose()
