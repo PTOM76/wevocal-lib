@@ -8,7 +8,14 @@ license = "MIT"
 [lib]
 crate-type = ["rlib"]
 
+[features]
+# ボーカル抽出などの onnx をネイティブで動かす（onnxruntime の DLL は実行中に読み込み、初めて使うときに取ってくる）
+onnx = ["dep:ort", "dep:ureq", "dep:zip"]
+
 [dependencies]
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["load-dynamic", "directml", "std"], optional = true }
+ureq = { version = "2", optional = true }
+zip = { version = "2", default-features = false, features = ["deflate"], optional = true }
 libloading = "0.8"
 http = "1"
 serde = { version = "1", features = ["derive"] }

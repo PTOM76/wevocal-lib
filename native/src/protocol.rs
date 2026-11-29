@@ -33,17 +33,44 @@ pub struct Host {
     vst32: Mutex<Option<Arc<crate::vst32::Child32>>>,
     /// 子で開いたプラグイン（この窓口の id → 子の id）
     remote: Mutex<HashMap<u32, u32>>,
+    /// onnx をネイティブで動かす（feature onnx。アプリが set_onnx で置き場所を渡す）
+    #[cfg(feature = "onnx")]
+    onnx: Mutex<Option<Arc<crate::onnx::Onnx>>>,
 }
 
 impl Host {
     /// cache は、中身で渡された DLL を書き出すフォルダー（DLL はディスクからしか読めない）
     pub fn new(cache: PathBuf) -> Host {
-        Host { server: Mutex::new(None), plugins: Mutex::new(HashMap::new()), ui: Mutex::new(None), next: Mutex::new(1), cache, vst32_exe: Mutex::new(None), vst32: Mutex::new(None), remote: Mutex::new(HashMap::new()) }
+        Host { server: Mutex::new(None), plugins: Mutex::new(HashMap::new()), ui: Mutex::new(None), next: Mutex::new(1), cache, vst32_exe: Mutex::new(None), vst32: Mutex::new(None), remote: Mutex::new(HashMap::new()), #[cfg(feature = "onnx")] onnx: Mutex::new(None) }
     }
 
     /// 32 ビットの VST を動かす子のプロセスの実行ファイル（wevocal-vst32.exe）
     pub fn set_vst32(&self, exe: PathBuf) {
         *self.vst32_exe.lock().unwrap() = Some(exe);
+    }
+
+    /// onnx をネイティブで動かす（dir は onnxruntime の DLL を置くフォルダー）
+    #[cfg(feature = "onnx")]
+    pub fn set_onnx(&self, dir: PathBuf) {
+        *self.onnx.lock().unwrap() = Some(Arc::new(crate::onnx::Onnx::new(dir)));
+    }
+
+    #[cfg(feature = "onnx")]
+    fn onnx(&self, method: &str, path: &str, q: &HashMap<String, String>, body: &[u8]) -> Result<Vec<u8>, (StatusCode, String)> {
+        let o = self.onnx.lock().unwrap().clone().ok_or((StatusCode::NOT_FOUND, "no onnx".to_string()))?;
+        let id: u32 = q.get("id").and_then(|s| s.parse().ok()).unwrap_or(0);
+        let err = |e: String| (StatusCode::UNPROCESSABLE_ENTITY, e);
+        match (method, path) {
+            ("GET", "/onnx/runtime") => Ok(serde_json::json!({ "installed": o.installed() }).to_string().into_bytes()),
+            ("POST", "/onnx/runtime") => o.ensure().map(|_| Vec::new()).map_err(err),
+            ("POST", "/onnx/create") => o.create(body, q.get("gpu").is_some_and(|v| v == "1")).map(|id| serde_json::json!({ "id": id }).to_string().into_bytes()).map_err(err),
+            ("POST", "/onnx/run") => o.run(id, body).map_err(err),
+            ("POST", "/onnx/release") => {
+                o.release(id);
+                Ok(Vec::new())
+            }
+            _ => Err((StatusCode::NOT_FOUND, "not found".into())),
+        }
     }
 
     /// 127.0.0.1 の窓口の (ポート, トークン)
@@ -189,6 +216,8 @@ impl Host {
                 Ok(Vec::new())
             }
             ("GET", "/ping") => Ok(b"wevocal-native".to_vec()),
+            #[cfg(feature = "onnx")]
+            (m, p) if p.starts_with("/onnx/") => self.onnx(m, p, &query, req.body()),
             _ => Err((StatusCode::NOT_FOUND, "not found".to_string())),
         };
         let (status, body) = match result {
