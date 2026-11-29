@@ -26,6 +26,7 @@ export { toFrames, GAIN_RAMP_SEC, mapGain, gainRange, fadeRange, normalizeRange,
 export { setOutputLimit, limitedOutput, createLimitedOutput } from './outputLimit'
 // WeVocal プラグイン（FX の列。型と基底クラスは plugin-sdk/）
 export * from './plugins'
+export * from './native'
 export { fxEffect, applyFx } from './plugins/fxEffect'
 export { FxBase, clampParam, SMOOTH } from '../../plugin-sdk'
 export { parseMidi, writeMidi, type MidiControl, type MidiWriteControl, type MidiWriteNote, type MidiWriteTrack, type MidiWriteOptions, type MidiNote, type MidiTempo, type MidiTrack, type MidiFile } from './midi'
