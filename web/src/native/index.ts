@@ -69,3 +69,10 @@ export async function findLocalVst(id: string): Promise<{ vst: NativeVst; data: 
   }
   return null
 }
+
+/** 音声ファイルを場所から読む（ネイティブ版。無ければ null） */
+export async function readNativeAudio(path: string): Promise<ArrayBuffer | null> {
+  if (!isNative()) return null
+  const r = await fetch(`${NATIVE_BASE}/file/audio?path=${encodeURIComponent(path)}`).catch(() => null)
+  return r?.ok ? r.arrayBuffer() : null
+}

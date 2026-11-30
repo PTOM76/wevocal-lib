@@ -87,3 +87,13 @@ pub fn read_plugin(path: &str) -> Option<Vec<u8>> {
     }
     std::fs::read(canon).ok()
 }
+
+/** 音声ファイルを場所から読む（拡張子が音声のものだけ。ほかの DAW から読み込んだプロジェクトの、見つからない音声を元の場所から探す） */
+pub fn read_audio(path: &str) -> Option<Vec<u8>> {
+    let lower = path.to_lowercase();
+    const EXT: [&str; 10] = [".wav", ".wave", ".mp3", ".flac", ".ogg", ".oga", ".opus", ".aif", ".aiff", ".m4a"];
+    if !EXT.iter().any(|e| lower.ends_with(e)) {
+        return None;
+    }
+    std::fs::read(path).ok()
+}
