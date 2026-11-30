@@ -46,3 +46,26 @@ export async function readNativeVst(path: string): Promise<ArrayBuffer> {
   if (!r.ok) throw new Error(await r.text())
   return r.arrayBuffer()
 }
+
+let scanned: Promise<NativeVst[]> | null = null
+
+/**
+ * 入っていない VST のプラグイン（id は vst.名前-DLL の中身のハッシュ）を、このパソコンの VST から探す。名前で候補を絞り、中身のハッシュが同じものだけを返す
+ * （同じ id で導入できる。違う版の DLL は返さない）
+ */
+export async function findLocalVst(id: string): Promise<{ vst: NativeVst; data: ArrayBuffer } | null> {
+  const m = /^vst\.(.+)-([0-9a-f]{12})$/.exec(id)
+  if (!m || !isNative()) return null
+  scanned ??= scanNativeVst().catch(() => [])
+  const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+  for (const v of await scanned) {
+    const base = slug(v.name.replace(/\.(dll|vst3)$/i, ''))
+    if (!m[1].includes(base) && !base.includes(m[1])) continue
+    const data = await readNativeVst(v.path).catch(() => null)
+    if (!data) continue
+    const d = new Uint8Array(await crypto.subtle.digest('SHA-256', data))
+    const hash = [...d.slice(0, 6)].map((b) => b.toString(16).padStart(2, '0')).join('')
+    if (hash === m[2]) return { vst: v, data }
+  }
+  return null
+}

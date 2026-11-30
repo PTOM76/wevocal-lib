@@ -1,14 +1,15 @@
 // プロジェクトを開いたとき、入っていないプラグインを一覧にして、カタログから導入できるようにするダイアログ（閉じれば素通しのまま開く）
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Box, Button, DialogActions, DialogContent, Typography } from '@mui/material'
 import { WindowDialog, pevenFont } from 'pevenmui'
-import { findPlugin, installPackage, pluginsVersion, subscribePlugins, type PluginPackage } from '../plugins'
+import { findPlugin, installPackage, pluginsVersion, subscribePlugins, vstPackage, type PluginPackage } from '../plugins'
+import { findLocalVst, isNative, type NativeVst } from '../native'
 import PluginConfirmDialog, { pluginErrorText } from './PluginConfirmDialog'
 import { canInstall, catalogPackage, findCatalogEntry, useCatalog, type CatalogPlugin } from './pluginCatalog'
 import type { PluginManagerCatalogKey, PluginManagerKey } from './PluginManager'
 
 /** このダイアログが使う訳文のキー（アプリの訳文に同じキーを置く） */
-export type MissingPluginsKey = 'plugins.missing.title' | 'plugins.missing.intro' | 'plugins.missing.notFound' | 'plugins.missing.close'
+export type MissingPluginsKey = 'plugins.missing.title' | 'plugins.missing.intro' | 'plugins.missing.notFound' | 'plugins.missing.close' | 'plugins.missing.local'
 
 export default function MissingPluginsDialog(p: {
   t: (key: PluginManagerKey | PluginManagerCatalogKey | MissingPluginsKey, vars?: Record<string, string | number>) => string
@@ -27,6 +28,32 @@ export default function MissingPluginsDialog(p: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [pending, setPending] = useState<PluginPackage | null>(null)
+  // ネイティブ版: このパソコンの VST から、同じ DLL を探す（id → 見つけたもの）
+  const [local, setLocal] = useState<Record<string, { vst: NativeVst; data: ArrayBuffer }>>({})
+  useEffect(() => {
+    if (!p.open || !p.vst || !isNative()) return
+    let alive = true
+    void (async () => {
+      for (const id of p.ids.filter((x) => x.startsWith('vst.'))) {
+        const hit = await findLocalVst(id)
+        if (alive && hit) setLocal((l) => ({ ...l, [id]: hit }))
+      }
+    })()
+    return () => {
+      alive = false
+    }
+  }, [p.open, p.vst, p.ids.join(',')])
+  const pickLocal = async (hit: { vst: NativeVst; data: ArrayBuffer }) => {
+    setBusy(true)
+    setError('')
+    try {
+      setPending(await vstPackage(hit.data, hit.vst.name))
+    } catch (e) {
+      setError(pluginErrorText(t, e))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const pick = async (entry: CatalogPlugin) => {
     setBusy(true)
@@ -74,6 +101,8 @@ export default function MissingPluginsDialog(p: {
                 </Box>
                 {installed
                   ? <Typography sx={{ fontSize: pevenFont('sm'), color: 'success.main' }}>{t('plugins.catalog.installed')}</Typography>
+                  : local[id]
+                    ? <Button size="small" disabled={busy} onClick={() => void pickLocal(local[id])} title={local[id].vst.path}>{t('plugins.missing.local')}</Button>
                   : entry && canInstall(entry, p.vst)
                     ? <Button size="small" disabled={busy} onClick={() => void pick(entry)}>{t('plugins.install')}</Button>
                     : status === 'ready' && <Typography sx={{ fontSize: pevenFont('sm'), color: 'text.secondary' }}>{t(entry ? 'plugins.catalog.unsupported' : 'plugins.missing.notFound')}</Typography>}
