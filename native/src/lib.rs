@@ -4,6 +4,7 @@ pub mod editor;
 pub mod onnx;
 pub mod plugin;
 pub mod protocol;
+pub mod scan;
 pub mod server;
 pub mod vst2;
 pub mod vst3;

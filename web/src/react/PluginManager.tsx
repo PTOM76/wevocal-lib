@@ -2,8 +2,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Box, Button, IconButton, Tab, Tabs, TextField, Typography } from '@mui/material'
 import { pevenFont } from 'pevenmui'
-import { fetchPackage, fxText, installPackage, installedInstruments, installedPlugins, installedTools, pluginSource, pluginsVersion, removePlugin, subscribePlugins, updatePlugin, vstPackageFromFile, vstPackageFromUrl, wamPackageFromUrl, type PluginPackage } from '../plugins'
+import { fetchPackage, fxText, installPackage, installedInstruments, installedPlugins, installedTools, pluginSource, pluginsVersion, removePlugin, subscribePlugins, updatePlugin, vstPackage, vstPackageFromFile, vstPackageFromUrl, wamPackageFromUrl, type PluginPackage } from '../plugins'
 import PluginConfirmDialog, { pluginErrorText as errorText } from './PluginConfirmDialog'
+import { isNative, readNativeVst, scanNativeVst, type NativeVst } from '../native'
 import { canInstall as installable, catalogPackage, useCatalog, type CatalogPlugin } from './pluginCatalog'
 
 /** この画面が使う訳文のキー（アプリの訳文に同じキーを置く） */
@@ -11,7 +12,7 @@ export type PluginManagerKey =
   | 'plugins.intro' | 'plugins.url' | 'plugins.add' | 'plugins.empty' | 'plugins.remove' | 'plugins.confirmTitle' | 'plugins.author' | 'plugins.version' | 'plugins.permissions'
   | 'plugins.permissionsNone' | 'plugins.notice' | 'plugins.install' | 'plugins.cancel' | 'plugins.replace' | 'plugins.update' | 'plugins.updated' | 'plugins.upToDate' | 'plugins.noSource'
   | 'plugins.vst.pick' | 'plugins.vst.notice' | 'plugins.vst.warning' | 'plugins.vst.load' | 'plugins.vst.loadHeavy' | 'plugins.error.fetch' | 'plugins.error.vst' | 'plugins.error.wam' | 'plugins.error.manifest' | 'plugins.error.api' | 'plugins.error.kind' | 'plugins.error.format' | 'plugins.error.id' | 'plugins.error.processor' | 'plugins.error.reserved'
-  | 'plugins.warning.folderOnly'
+  | 'plugins.warning.folderOnly' | 'plugins.vst.scan' | 'plugins.vst.scanEmpty' | 'plugins.vst.noticeNative' | 'plugins.vst.warningNative'
 
 export type PluginManagerCatalogKey =
   | 'plugins.catalog' | 'plugins.catalog.search' | 'plugins.catalog.loading' | 'plugins.catalog.error' | 'plugins.catalog.empty' | 'plugins.catalog.unsupported' | 'plugins.catalog.installed' | 'plugins.catalog.source'
@@ -134,6 +135,32 @@ export default function PluginManager(p: PluginManagerProps) {
       setBusy(false)
     }
   }
+  // ネイティブ版: このパソコンの VST（決まったフォルダーを探す）
+  const [found, setFound] = useState<NativeVst[] | null>(null)
+  const scan = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      setFound(await scanNativeVst())
+    } catch (e) {
+      setError(errorText(t, e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const pickNative = async (v: NativeVst) => {
+    setBusy(true)
+    setError('')
+    setWarning('')
+    try {
+      setPending(await vstPackage(await readNativeVst(v.path), v.name))
+    } catch (e) {
+      setError(errorText(t, e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const native = isNative()
   const filteredCatalog = catalog.filter((entry) => `${entry.name} ${entry.author} ${entry.description} ${entry.categories.join(' ')} ${entry.keywords.join(' ')}`.toLocaleLowerCase().includes(catalogQuery.trim().toLocaleLowerCase()))
 
   return (
@@ -157,7 +184,32 @@ export default function PluginManager(p: PluginManagerProps) {
           <Button size="small" disabled={busy} onClick={() => fileInput.current?.click()}>
             {t('plugins.vst.pick')}
           </Button>
-          <Typography sx={{ fontSize: pevenFont('sm'), color: 'text.secondary' }}>{t('plugins.vst.notice')}</Typography>
+          {native && (
+            <Button size="small" disabled={busy} onClick={() => void scan()}>
+              {t('plugins.vst.scan')}
+            </Button>
+          )}
+          <Typography sx={{ fontSize: pevenFont('sm'), color: 'text.secondary' }}>{t(native ? 'plugins.vst.noticeNative' : 'plugins.vst.notice')}</Typography>
+        </Box>
+      )}
+      {p.vst && found && (
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, maxHeight: 240, overflow: 'auto' }}>
+          {!found.length && <Typography sx={{ fontSize: pevenFont('sm'), color: 'text.secondary' }}>{t('plugins.vst.scanEmpty')}</Typography>}
+          {found.map((v) => (
+            <Box key={v.path} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Typography noWrap sx={{ fontSize: pevenFont('base') }}>
+                  {v.name}
+                </Typography>
+                <Typography noWrap sx={{ fontSize: pevenFont('sm'), color: 'text.secondary' }}>
+                  {v.vst3 ? 'VST3' : 'VST2'} · {v.bits} bit · {v.path}
+                </Typography>
+              </Box>
+              <Button size="small" disabled={busy} onClick={() => void pickNative(v)} sx={{ flexShrink: 0 }}>
+                {t('plugins.install')}
+              </Button>
+            </Box>
+          ))}
         </Box>
       )}
       {warning && <Typography sx={{ fontSize: pevenFont('sm'), color: 'warning.main' }}>{warning}</Typography>}

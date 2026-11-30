@@ -25,3 +25,24 @@ export function nativeServer(): Promise<NativeServer | null> {
 
 /** 窓口の URL（path にトークンを付ける） */
 export const nativeUrl = (s: NativeServer, path: string) => `${s.base}${path}${path.includes('?') ? '&' : '?'}t=${s.token}`
+
+/** このパソコンで見つけた VST（ネイティブ版。決まったフォルダーを探す） */
+export interface NativeVst {
+  path: string
+  name: string
+  vst3: boolean
+  bits: number
+}
+
+export async function scanNativeVst(): Promise<NativeVst[]> {
+  const r = await fetch(`${NATIVE_BASE}/vst/scan`)
+  if (!r.ok) throw new Error(await r.text())
+  return r.json()
+}
+
+/** 見つけた VST のファイルの中身（導入のため） */
+export async function readNativeVst(path: string): Promise<ArrayBuffer> {
+  const r = await fetch(`${NATIVE_BASE}/vst/file?path=${encodeURIComponent(path)}`)
+  if (!r.ok) throw new Error(await r.text())
+  return r.arrayBuffer()
+}

@@ -216,6 +216,8 @@ impl Host {
                 Ok(Vec::new())
             }
             ("GET", "/ping") => Ok(b"wevocal-native".to_vec()),
+            ("GET", "/vst/scan") => Ok(serde_json::to_vec(&crate::scan::scan()).unwrap_or_default()),
+            ("GET", "/vst/file") => query.get("path").and_then(|p| crate::scan::read_plugin(p)).ok_or((StatusCode::FORBIDDEN, "not a plugin".to_string())),
             #[cfg(feature = "onnx")]
             (m, p) if p.starts_with("/onnx/") => self.onnx(m, p, &query, req.body()),
             _ => Err((StatusCode::NOT_FOUND, "not found".to_string())),
