@@ -16,6 +16,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+/// アプリ固有の要求（メソッド, 道, クエリ, 本文）に答える。自分の要求でなければ None
+pub type Extra = Arc<dyn Fn(&str, &str, &HashMap<String, String>, &[u8]) -> Option<Result<Vec<u8>, String>> + Send + Sync>;
+
 /// UI のスレッドで関数を動かす（アプリが渡す。Tauri の run_on_main_thread）
 pub type RunOnUi = Box<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
 
@@ -35,6 +38,8 @@ pub struct Host {
     remote: Mutex<HashMap<u32, u32>>,
     /// 起動のときに渡されたファイル（画面が /launch で受け取る）
     launch: Mutex<Vec<String>>,
+    /// アプリ固有の要求（Studio の DSP など）
+    extra: Mutex<Option<Extra>>,
     /// アプリを閉じる（ページが閉じてよいと答えたとき。/app/close）
     close: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// onnx をネイティブで動かす（feature onnx。アプリが set_onnx で置き場所を渡す）
@@ -45,7 +50,7 @@ pub struct Host {
 impl Host {
     /// cache は、中身で渡された DLL を書き出すフォルダー（DLL はディスクからしか読めない）
     pub fn new(cache: PathBuf) -> Host {
-        Host { server: Mutex::new(None), plugins: Mutex::new(HashMap::new()), ui: Mutex::new(None), next: Mutex::new(1), cache, vst32_exe: Mutex::new(None), vst32: Mutex::new(None), remote: Mutex::new(HashMap::new()), launch: Mutex::new(Vec::new()), close: Mutex::new(None), #[cfg(feature = "onnx")] onnx: Mutex::new(None) }
+        Host { server: Mutex::new(None), plugins: Mutex::new(HashMap::new()), ui: Mutex::new(None), next: Mutex::new(1), cache, vst32_exe: Mutex::new(None), vst32: Mutex::new(None), remote: Mutex::new(HashMap::new()), launch: Mutex::new(Vec::new()), extra: Mutex::new(None), close: Mutex::new(None), #[cfg(feature = "onnx")] onnx: Mutex::new(None) }
     }
 
     /// 32 ビットの VST を動かす子のプロセスの実行ファイル（wevocal-vst32.exe）
@@ -75,6 +80,11 @@ impl Host {
             }
             _ => Err((StatusCode::NOT_FOUND, "not found".into())),
         }
+    }
+
+    /// アプリ固有の要求に答える関数を足す
+    pub fn set_extra(&self, f: Extra) {
+        *self.extra.lock().unwrap() = Some(f);
     }
 
     /// アプリを閉じる関数（ページの確認が済んだら呼ぶ）
@@ -189,6 +199,15 @@ impl Host {
     pub fn handle_call(&self, req: Request<Vec<u8>>) -> Response<Vec<u8>> {
         let path = req.uri().path().to_string();
         let query: HashMap<String, String> = req.uri().query().unwrap_or("").split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_string(), decode(v))).collect();
+        // アプリ固有の要求
+        if let Some(extra) = self.extra.lock().unwrap().clone() {
+            if let Some(r) = extra(req.method().as_str(), &path, &query, req.body()) {
+                return match r {
+                    Ok(b) => respond(StatusCode::OK, b),
+                    Err(e) => respond(StatusCode::UNPROCESSABLE_ENTITY, e.into_bytes()),
+                };
+            }
+        }
         // 子（32 ビット）で開いたプラグインは、子に送る
         let id: u32 = query.get("id").and_then(|s| s.parse().ok()).unwrap_or(0);
         let remote = self.remote.lock().unwrap().get(&id).copied();
