@@ -124,6 +124,11 @@ impl Host {
             return Err((StatusCode::UNPROCESSABLE_ENTITY, "no editor".into()));
         }
         let title = q.get("title").cloned().unwrap_or_else(|| p.lock().unwrap().name());
+        // x、y があれば、アプリのウィンドウに埋め込む（FX のダイアログの中）
+        let embed = match (q.get("x").and_then(|v| v.parse().ok()), q.get("y").and_then(|v| v.parse().ok())) {
+            (Some(x), Some(y)) => Some((x, y)),
+            _ => None,
+        };
         run(Box::new(move || {
             let (a, b, c) = (p.clone(), p.clone(), p);
             // 画面の更新は、音の処理が使っている間は飛ばす（UI のスレッドを待たせない）
@@ -133,7 +138,7 @@ impl Host {
                 }
             });
             let close = Box::new(move || c.lock().unwrap().editor_close());
-            if let Err(e) = crate::editor::open(id, &title, owner, |hwnd| a.lock().unwrap().editor_open(hwnd), idle, close) {
+            if let Err(e) = crate::editor::open(id, &title, owner, embed, |hwnd| a.lock().unwrap().editor_open(hwnd), idle, close) {
                 eprintln!("VST editor: {e}");
             }
         }));
@@ -205,6 +210,20 @@ impl Host {
             ("POST", "/vst/editor/close") => {
                 self.editor_close(query.get("id").and_then(|s| s.parse().ok()).unwrap_or(0));
                 Ok(Vec::new())
+            }
+            #[cfg(windows)]
+            ("POST", "/vst/editor/move") => {
+                let n = |k: &str| query.get(k).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+                let (id, x, y, show) = (n("id") as u32, n("x"), n("y"), n("show") != 0);
+                if let Some((run, _)) = self.ui.lock().unwrap().clone() {
+                    run(Box::new(move || crate::editor::move_to(id, x, y, show)));
+                }
+                Ok(Vec::new())
+            }
+            #[cfg(windows)]
+            ("GET", "/vst/editor/size") => {
+                let id = query.get("id").and_then(|s| s.parse().ok()).unwrap_or(0);
+                Ok(crate::editor::size(id).map(|(w, h)| serde_json::json!({ "w": w, "h": h }).to_string().into_bytes()).unwrap_or_default())
             }
             ("GET", "/vst/changes") => self.with(&query, |p| Ok(serde_json::to_vec(&p.take_changes()).unwrap_or_default())),
             ("POST", "/vst/close") => {
