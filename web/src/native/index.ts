@@ -76,3 +76,15 @@ export async function readNativeAudio(path: string): Promise<ArrayBuffer | null>
   const r = await fetch(`${NATIVE_BASE}/file/audio?path=${encodeURIComponent(path)}`).catch(() => null)
   return r?.ok ? r.arrayBuffer() : null
 }
+
+/** 起動のときに渡されたプロジェクトファイル（関連付けたファイルをダブルクリックしたとき。ネイティブ版だけ。1 回だけ受け取れる） */
+export async function nativeLaunchFiles(): Promise<File[]> {
+  if (!isNative()) return []
+  const paths = (await fetch(`${NATIVE_BASE}/launch`).then((r) => r.json()).catch(() => [])) as string[]
+  const files: File[] = []
+  for (const path of paths) {
+    const r = await fetch(`${NATIVE_BASE}/file/project?path=${encodeURIComponent(path)}`).catch(() => null)
+    if (r?.ok) files.push(new File([await r.arrayBuffer()], path.split(/[\\/]/).pop() ?? path))
+  }
+  return files
+}

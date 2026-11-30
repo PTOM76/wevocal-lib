@@ -97,3 +97,12 @@ pub fn read_audio(path: &str) -> Option<Vec<u8>> {
     }
     std::fs::read(path).ok()
 }
+
+/// プロジェクトファイルを場所から読む（起動のときに渡されたファイル。拡張子がプロジェクトのものだけ）
+pub fn read_project(path: &str) -> Option<Vec<u8>> {
+    let lower = path.to_lowercase();
+    if ![".wvst", ".wvstudio", ".wvsp"].iter().any(|e| lower.ends_with(e)) {
+        return None;
+    }
+    std::fs::read(path).ok()
+}

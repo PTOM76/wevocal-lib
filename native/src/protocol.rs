@@ -33,6 +33,8 @@ pub struct Host {
     vst32: Mutex<Option<Arc<crate::vst32::Child32>>>,
     /// 子で開いたプラグイン（この窓口の id → 子の id）
     remote: Mutex<HashMap<u32, u32>>,
+    /// 起動のときに渡されたファイル（画面が /launch で受け取る）
+    launch: Mutex<Vec<String>>,
     /// onnx をネイティブで動かす（feature onnx。アプリが set_onnx で置き場所を渡す）
     #[cfg(feature = "onnx")]
     onnx: Mutex<Option<Arc<crate::onnx::Onnx>>>,
@@ -41,7 +43,7 @@ pub struct Host {
 impl Host {
     /// cache は、中身で渡された DLL を書き出すフォルダー（DLL はディスクからしか読めない）
     pub fn new(cache: PathBuf) -> Host {
-        Host { server: Mutex::new(None), plugins: Mutex::new(HashMap::new()), ui: Mutex::new(None), next: Mutex::new(1), cache, vst32_exe: Mutex::new(None), vst32: Mutex::new(None), remote: Mutex::new(HashMap::new()), #[cfg(feature = "onnx")] onnx: Mutex::new(None) }
+        Host { server: Mutex::new(None), plugins: Mutex::new(HashMap::new()), ui: Mutex::new(None), next: Mutex::new(1), cache, vst32_exe: Mutex::new(None), vst32: Mutex::new(None), remote: Mutex::new(HashMap::new()), launch: Mutex::new(Vec::new()), #[cfg(feature = "onnx")] onnx: Mutex::new(None) }
     }
 
     /// 32 ビットの VST を動かす子のプロセスの実行ファイル（wevocal-vst32.exe）
@@ -71,6 +73,11 @@ impl Host {
             }
             _ => Err((StatusCode::NOT_FOUND, "not found".into())),
         }
+    }
+
+    /// 起動のときに渡されたファイル（関連付けたプロジェクトファイルをダブルクリックしたとき）
+    pub fn set_launch(&self, files: Vec<String>) {
+        *self.launch.lock().unwrap() = files;
     }
 
     /// 127.0.0.1 の窓口の (ポート, トークン)
@@ -235,6 +242,8 @@ impl Host {
                 Ok(Vec::new())
             }
             ("GET", "/ping") => Ok(b"wevocal-native".to_vec()),
+            ("GET", "/launch") => Ok(serde_json::to_vec(&std::mem::take(&mut *self.launch.lock().unwrap())).unwrap_or_default()),
+            ("GET", "/file/project") => query.get("path").and_then(|p| crate::scan::read_project(p)).ok_or((StatusCode::NOT_FOUND, "not found".to_string())),
             ("GET", "/file/audio") => query.get("path").and_then(|p| crate::scan::read_audio(p)).ok_or((StatusCode::NOT_FOUND, "not found".to_string())),
             ("GET", "/vst/scan") => Ok(serde_json::to_vec(&crate::scan::scan()).unwrap_or_default()),
             ("GET", "/vst/file") => query.get("path").and_then(|p| crate::scan::read_plugin(p)).ok_or((StatusCode::FORBIDDEN, "not a plugin".to_string())),
