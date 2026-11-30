@@ -35,6 +35,8 @@ pub struct Host {
     remote: Mutex<HashMap<u32, u32>>,
     /// 起動のときに渡されたファイル（画面が /launch で受け取る）
     launch: Mutex<Vec<String>>,
+    /// アプリを閉じる（ページが閉じてよいと答えたとき。/app/close）
+    close: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// onnx をネイティブで動かす（feature onnx。アプリが set_onnx で置き場所を渡す）
     #[cfg(feature = "onnx")]
     onnx: Mutex<Option<Arc<crate::onnx::Onnx>>>,
@@ -43,7 +45,7 @@ pub struct Host {
 impl Host {
     /// cache は、中身で渡された DLL を書き出すフォルダー（DLL はディスクからしか読めない）
     pub fn new(cache: PathBuf) -> Host {
-        Host { server: Mutex::new(None), plugins: Mutex::new(HashMap::new()), ui: Mutex::new(None), next: Mutex::new(1), cache, vst32_exe: Mutex::new(None), vst32: Mutex::new(None), remote: Mutex::new(HashMap::new()), launch: Mutex::new(Vec::new()), #[cfg(feature = "onnx")] onnx: Mutex::new(None) }
+        Host { server: Mutex::new(None), plugins: Mutex::new(HashMap::new()), ui: Mutex::new(None), next: Mutex::new(1), cache, vst32_exe: Mutex::new(None), vst32: Mutex::new(None), remote: Mutex::new(HashMap::new()), launch: Mutex::new(Vec::new()), close: Mutex::new(None), #[cfg(feature = "onnx")] onnx: Mutex::new(None) }
     }
 
     /// 32 ビットの VST を動かす子のプロセスの実行ファイル（wevocal-vst32.exe）
@@ -73,6 +75,11 @@ impl Host {
             }
             _ => Err((StatusCode::NOT_FOUND, "not found".into())),
         }
+    }
+
+    /// アプリを閉じる関数（ページの確認が済んだら呼ぶ）
+    pub fn set_close(&self, f: Arc<dyn Fn() + Send + Sync>) {
+        *self.close.lock().unwrap() = Some(f);
     }
 
     /// 起動のときに渡されたファイル（関連付けたプロジェクトファイルをダブルクリックしたとき）
@@ -242,6 +249,12 @@ impl Host {
                 Ok(Vec::new())
             }
             ("GET", "/ping") => Ok(b"wevocal-native".to_vec()),
+            ("POST", "/app/close") => {
+                if let Some(f) = self.close.lock().unwrap().clone() {
+                    f();
+                }
+                Ok(Vec::new())
+            }
             ("GET", "/launch") => Ok(serde_json::to_vec(&std::mem::take(&mut *self.launch.lock().unwrap())).unwrap_or_default()),
             ("GET", "/file/project") => query.get("path").and_then(|p| crate::scan::read_project(p)).ok_or((StatusCode::NOT_FOUND, "not found".to_string())),
             ("GET", "/file/audio") => query.get("path").and_then(|p| crate::scan::read_audio(p)).ok_or((StatusCode::NOT_FOUND, "not found".to_string())),
