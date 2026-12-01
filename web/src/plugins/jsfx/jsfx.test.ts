@@ -262,6 +262,52 @@ spl1 = z + (big > 0);
     const out = preprocess('<? printf("[%5d|%-4d|%03d|%.2f|%x|%X|%s|%c|%%|%+d]", 42, 7, 5, 3.14159, 255, 255, "ab", 65, 3) ?>')
     expect(out).toBe('[   42|7   |005|3.14|ff|FF|ab|A|%|+3]')
   })
+  it('@gfx: 画面の大きさ、描画の呼び出し、結果を書き戻す関数、スライダーの変更', () => {
+    const info = parseJsfx(`desc:Gfx
+slider1:0.5<0,1>Level
+@gfx 320 200
+gfx_set(1, 0, 0);
+gfx_rect(10, 20, 30, 40);
+gfx_x = 5; gfx_y = 6;
+gfx_drawstr("hi");
+gfx_measurestr("hello", tw, th);
+mouse_cap & 1 ? slider1 = mouse_x / gfx_w;
+@sample
+spl0 = spl0;
+`)
+    expect(info.gfxSize).toEqual([320, 200])
+    type G = { gfx(): void; hasGfx: boolean; gfxSize: number[]; bindGfx(g: unknown): void; sget(id: number): string; sliderValue(i: number): number; setSlider(i: number, v: number): void; gfxVars: Record<string, number>; env(sr: number, bs: number): void; init(): void; slider(): void }
+    const fx = (new Function(`return ${compileJsfx(info, 1 << 12)}`)() as () => G)()
+    expect(fx.hasGfx).toBe(true)
+    const calls: string[] = []
+    fx.bindGfx({
+      set: (...a: number[]) => calls.push(`set ${a.join(',')}`),
+      rect: (...a: number[]) => calls.push(`rect ${a.join(',')}`),
+      drawstr: (id: number) => calls.push(`drawstr ${fx.sget(id)} at ${fx.gfxVars.gfx_x},${fx.gfxVars.gfx_y}`),
+      measurestr: (id: number) => [fx.sget(id).length * 7, 12],
+    })
+    fx.setSlider(1, 0.5)
+    fx.init()
+    fx.slider()
+    fx.gfxVars.gfx_w = 320
+    fx.gfx()
+    expect(calls).toEqual(['set 1,0,0', 'rect 10,20,30,40', 'drawstr hi at 5,6'])
+    // マウスで押したら、スライダーが変わる
+    fx.gfxVars.mouse_cap = 1
+    fx.gfxVars.mouse_x = 80
+    fx.gfx()
+    expect(fx.sliderValue(1)).toBeCloseTo(0.25)
+  })
+
+  it('@gfx: 描画の命令と同じ名前の関数の中では、組み込みの命令を呼ぶ', () => {
+    const info = parseJsfx('desc:Override\n@gfx 100 100\nfunction gfx_rect(x y w h) ( gfx_rect(x * 2, y * 2, w * 2, h * 2); );\ngfx_rect(1, 2, 3, 4);\n')
+    const fx = (new Function(`return ${compileJsfx(info, 1 << 12)}`)() as () => { gfx(): void; bindGfx(g: unknown): void })()
+    const calls: string[] = []
+    fx.bindGfx({ rect: (...a: number[]) => calls.push(a.join(',')) })
+    fx.gfx()
+    expect(calls).toEqual(['2,4,6,8'])
+  })
+
   it('変換できないときは jsfx のエラー', async () => {
     await expect(jsfxPackage('desc:Bad\n@sample\nspl0 = (1 + ;\n', 'bad.jsfx')).rejects.toMatchObject({ code: 'jsfx' })
   })

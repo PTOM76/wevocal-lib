@@ -26,6 +26,8 @@ export interface JsfxInfo {
   unsupported: string[]
   /** import で取り込むファイル（Effects からの相対か、このファイルからの相対） */
   imports: string[]
+  /** @gfx の画面の大きさ（@gfx 620 460。書いていなければ無い） */
+  gfxSize?: [number, number]
 }
 
 /** slider1:gain=0<-12,12,0.1{A,B}>-Gain (dB) */
@@ -64,6 +66,7 @@ export function parseJsfx(source: string): JsfxInfo {
   const sections: Record<string, string> = {}
   const unsupported: string[] = []
   const imports: string[] = []
+  let gfxSize: [number, number] | undefined
   let desc = ''
   let current: string | null = null
   for (const raw of text.split(/\r?\n/)) {
@@ -71,6 +74,8 @@ export function parseJsfx(source: string): JsfxInfo {
     if (sec) {
       current = sec[1].toLowerCase()
       sections[current] ??= ''
+      const size = /^@gfx\s+(\d+)\s+(\d+)/i.exec(raw)
+      if (size) gfxSize = [Number(size[1]), Number(size[2])]
       if (!['init', 'slider', 'block', 'sample', 'serialize', 'gfx'].includes(current) && !unsupported.includes(`@${current}`)) unsupported.push(`@${current}`)
       continue
     }
@@ -89,17 +94,30 @@ export function parseJsfx(source: string): JsfxInfo {
     const imp = /^import\s+(.+)$/i.exec(line)
     if (imp) imports.push(imp[1].trim())
   }
-  if (sections.gfx !== undefined) unsupported.push('@gfx')
-  return { desc, sliders: sliders.sort((a, b) => a.index - b.index), sections, unsupported, imports }
+  return { desc, sliders: sliders.sort((a, b) => a.index - b.index), sections, unsupported, imports, gfxSize }
 }
+
+/** @gfx が読み書きする変数（描画の部品と、画面のマウス） */
+export const GFX_VARS = ['gfx_r', 'gfx_g', 'gfx_b', 'gfx_a', 'gfx_a2', 'gfx_x', 'gfx_y', 'gfx_w', 'gfx_h', 'gfx_mode', 'gfx_clear', 'gfx_dest', 'gfx_texth', 'gfx_ext_retina', 'mouse_x', 'mouse_y', 'mouse_cap', 'mouse_wheel', 'mouse_hwheel']
 
 /** EEL2 の区切りを読み、関数の定義をまとめる（関数はどの区切りで定義してもよい。先に読んだ区切りの関数を、後の区切りで使える） */
 function parseSections(info: JsfxInfo) {
   let fns = new Map<string, FnDef>()
   const bodies: Record<string, Node> = {}
-  for (const name of ['init', 'slider', 'block', 'sample', 'serialize']) {
+  for (const name of ['init', 'slider', 'block', 'sample', 'serialize', 'gfx']) {
     const src = info.sections[name]
     if (src === undefined) continue
+    // @gfx は変換できなくても、画面なし（つまみの自動の画面）にして音の処理は使えるようにする
+    if (name === 'gfx') {
+      try {
+        const r = Parser.parse(src, new Map(fns))
+        fns = r.fns
+        bodies[name] = r.body
+      } catch (e) {
+        console.warn('JSFX: @gfx is not supported', e)
+      }
+      continue
+    }
     const r = Parser.parse(src, fns)
     fns = r.fns
     bodies[name] = r.body
@@ -126,7 +144,8 @@ export function compileJsfx(info: JsfxInfo, memory = 1 << 20): string {
     const { code, result } = new Gen(ctx).body(body)
     return `function s_${name}(){${code}${result};}`
   }
-  const sections = ['init', 'slider', 'block', 'sample', 'serialize'].map(section)
+  for (const v of GFX_VARS) globals.add(globalName(v))
+  const sections = ['init', 'slider', 'block', 'sample', 'serialize', 'gfx'].map(section)
   const sliderCases = Array.from({ length: 64 }, (_, k) => `case ${k + 1}:return ${sliderVar(k + 1)};`).join('')
   const setAny = Array.from({ length: 64 }, (_, k) => `case ${k + 1}:${sliderVar(k + 1)}=v;break;`).join('')
   const setCases = info.sliders.map((s) => `case ${s.index}:${sliderVar(s.index)}=v;break;`).join('')
@@ -136,6 +155,7 @@ let ${[...globals].map((g) => `${g}=0`).join(',')};
 const getspl=(i)=>{i=Math.floor(i);return i==0?g_spl0:i==1?g_spl1:0};
 const setspl=(i,v)=>{i=Math.floor(i);if(i==0)g_spl0=v;else if(i==1)g_spl1=v;return v};
 function setslider(i,v){switch(Math.floor(i)){${setAny}}return v}
+let GFX=new Proxy({},{get:()=>()=>0});
 function getslider(i){switch(Math.floor(i)){${sliderCases}}return 0}
 ${ctx.code.join('\n')}
 ${sections.join('\n')}
@@ -145,6 +165,10 @@ return{
   setSlider(i,v){switch(i){${setCases}}},
   env(sr,bs){g_srate=sr;g_samplesblock=bs;g_num_ch=2;},
   latency(){return g_pdc_delay},
+  // @gfx（画面用のインスタンスだけが使う。音の処理の側では GFX は何もしない）
+  gfx:s_gfx,hasGfx:${bodies.gfx ? 'true' : 'false'},gfxSize:${JSON.stringify(info.gfxSize ?? null)},
+  bindGfx(g){GFX=g},sget,fmt,sliderValue(i){return getslider(i)},
+  gfxVars:{${GFX_VARS.map((v) => `get ${v}(){return ${globalName(v)}},set ${v}(x){${globalName(v)}=x}`).join(',')}},
   hasSerialize:${bodies.serialize ? 'true' : 'false'},
   save(){SER.w=true;SER.buf=[];SER.pos=0;s_serialize();return Float64Array.from(SER.buf)},
   load(a){SER.w=false;SER.buf=Array.from(a);SER.pos=0;s_serialize();SER.w=true;SER.buf=[]},

@@ -416,6 +416,14 @@ const BUILTIN: Record<string, (a: string[]) => string> = {
   slider_next_chg: () => '-1',
 }
 
+/** @gfx の関数のうち、結果を変数に書き戻す引数の番号（gfx_measurestr(s, w, h) の w と h など） */
+const GFX_REFS: Record<string, number[]> = {
+  gfx_measurestr: [1, 2],
+  gfx_measurechar: [1, 2],
+  gfx_getimgdim: [1, 2],
+  gfx_getpixel: [0, 1, 2],
+}
+
 /** 変数の名前を JS で使える形にする */
 const safe = (n: string) => n.toLowerCase().replace(/[^a-z0-9_]/g, (c) => `$${c.charCodeAt(0).toString(16)}`)
 
@@ -441,6 +449,8 @@ export const newContext = (fns: Map<string, FnDef>, alias: Map<string, string>):
 
 /** 関数の中（名前空間、引数と local、static、instance、* の引数の名前空間） */
 interface Frame {
+  /** 今書いている関数（小文字の名前/引数の数）。中で同じ名前と数で呼ぶと、組み込みのほうを指す（EEL2 は自分自身を呼べない） */
+  self?: string
   ns: string
   locals: Map<string, string>
   statics: Map<string, string>
@@ -516,7 +526,7 @@ export class Gen {
     const locals = new Map<string, string>()
     for (const p of [...fn.params.filter((p) => !fn.stars.has(p.toLowerCase())), ...fn.locals]) locals.set(p.toLowerCase(), `l_${safe(p)}`)
     const statics = new Map(fn.statics.map((x) => [x.toLowerCase(), `${fn.name.toLowerCase()}.static.${x.toLowerCase()}`]))
-    const g = new Gen(this.ctx, { ns, locals, statics, instance: new Set(fn.instance.map((x) => x.toLowerCase())), bind })
+    const g = new Gen(this.ctx, { self: `${fn.name.toLowerCase()}/${fn.params.length}`, ns, locals, statics, instance: new Set(fn.instance.map((x) => x.toLowerCase())), bind })
     const { code, result } = g.body(fn.body)
     const params = fn.params.filter((p) => !fn.stars.has(p.toLowerCase())).map((p) => `l_${safe(p)}`)
     const decl = [...new Set(fn.locals.map((l) => `l_${safe(l)}`))].filter((l) => !params.includes(l)).map((l) => `${l}=0`)
@@ -723,9 +733,22 @@ export class Gen {
       return { s, e: `fmem(${e[0] ?? 0},${e[1] ?? 0})` }
     }
     if (name === 'file_avail') return { s: '', e: '(SER.w?-1:SER.buf.length-SER.pos)' }
+    // @gfx の描画（gfx_rect など）は、描画の部品 GFX を呼ぶ（音の処理の側では何もしない）。結果を変数に書き戻すものは、返った配列から入れる
+    // 名前空間の付いた呼び出し（obj.gfx_x() など）と、利用者が定義した関数は除く
+    const self = this.frame?.self === `${name}/${args.length}`
+    if (name.startsWith('gfx_') && !name.includes('.') && (self || (!this.fns.has(name) && !this.fns.has(`${name}/${args.length}`)))) {
+      const refs = GFX_REFS[name] ?? []
+      const values = args.filter((_, i) => !refs.includes(i))
+      const { s, e } = this.all(values)
+      const call = `GFX.${name.slice(4)}(${e.join(',')})`
+      const targets = refs.map((i) => args[i]).filter((a): a is { t: 'var'; n: string } => a?.t === 'var')
+      if (!targets.length) return { s, e: call }
+      const t = this.temp()
+      return { s: `${s}${t}=${call}||[];${targets.map((a, k) => `${this.varName(a.n)}=${t}[${k}]??0;`).join('')}`, e: '1' }
+    }
     const dot = name.lastIndexOf('.')
     const base = dot < 0 ? name : name.slice(dot + 1)
-    const fn = this.fns.get(`${base}/${args.length}`) ?? this.fns.get(base)
+    const fn = self ? undefined : (this.fns.get(`${base}/${args.length}`) ?? this.fns.get(base))
     if (fn) {
       // obj.f() は obj の名前空間で、this.f() は今の名前空間で呼ぶ。* の引数は、渡した変数の名前を名前空間にする
       const ns = dot < 0 ? '' : this.resolve(name.slice(0, dot))

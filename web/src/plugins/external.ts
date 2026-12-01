@@ -2,6 +2,7 @@
 import { FxBase, SMOOTH } from '../../../plugin-sdk/FxBase'
 import { addLoadGuard, autoBypassEnabled, clearLoad, countProcessor, loadOf, reportLoad, setOverloaded } from './registry'
 import { mountVstGui } from './vst/gui'
+import { jsfxHasGfx, mountJsfxGui } from './jsfx/gui'
 import { createNativeVstNode, emulatedVst, NATIVE_DELAY, type NativeVstNode } from './vst/nativeRing'
 import { isNativeVst } from '../native'
 import { readySnapshot, vstSnapshot } from './vst/snapshot'
@@ -304,7 +305,8 @@ export function makeExternalPlugin(pkg: PluginPackage): FxPlugin {
       await Promise.all([loadModule(ctx, pkg), ctx instanceof AudioContext ? null : snap])
     },
     // VST は DLL 自身の画面を出す（画面が無ければ null で、自動の画面になる）
-    mountGui: pkg.manifest.format === 'vst' ? (el, values, onChange) => mountVstGui(pkg, el, values, onChange) : undefined,
+    // VST はプラグイン自身の画面、JSFX は @gfx の画面（あれば）
+    mountGui: pkg.manifest.format === 'vst' ? (el, values, onChange) => mountVstGui(pkg, el, values, onChange) : jsfxHasGfx(pkg) ? async (el, values, onChange) => mountJsfxGui(pkg, el, values, onChange) : undefined,
     create: (ctx, values, host, on = true, state) => new WorkletFx(ctx, pkg, host, state).init(values, on),
   }
   packages.set(plugin, pkg)
