@@ -8,6 +8,9 @@ import { nativeServer, type NativeServer } from '../../native'
 const BLOCK = 1024
 /** 出力の遅れ（サンプル）。呼び出しの時間と、Worker が起きるまでの余裕 */
 export const NATIVE_DELAY = BLOCK * 2
+
+/** ネイティブで動かせず、エミュレーターで動かしている VST（受け渡し口の遅れが無い。chainLatency が見る） */
+export const emulatedVst = new Set<string>()
 /** 輪の長さ（サンプル。BLOCK と遅れより十分長く） */
 const RING = 16384
 
@@ -124,6 +127,7 @@ export async function createNativeVstNode(ctx: BaseAudioContext, pkg: PluginPack
     worker.postMessage({ ...shared, base: server.base, token: server.token, sampleRate: ctx.sampleRate, name: `${pkg.manifest.id.replace(/[^\w.-]/g, '_')}.dll`, dll: pkg.dll!.slice(0), state })
   })
   if (!ok) {
+    emulatedVst.add(pkg.manifest.id)
     worker.terminate()
     return null
   }

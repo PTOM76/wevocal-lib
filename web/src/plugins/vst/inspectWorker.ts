@@ -16,6 +16,8 @@ export interface VstInspection {
   vst3: boolean
   params: { name: string; value: number }[]
   load?: number
+  /** プラグインが知らせる遅れ（サンプル。ルックアヘッドなど） */
+  latency?: number
 }
 
 export type InspectMessage = { ok: true; info: VstInspection } | { ok: false; error: string }

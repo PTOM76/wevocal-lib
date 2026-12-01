@@ -1,5 +1,5 @@
 import { isNative } from '../native'
-import { NATIVE_DELAY } from './vst/nativeRing'
+import { NATIVE_DELAY, emulatedVst } from './vst/nativeRing'
 // WeVocal プラグインのホスト。標準のプラグインの一覧と、FX の列（トラックに掛けるエフェクトを順につなぐ）
 import { compressorPlugin } from './compressor'
 import { deesserPlugin } from './deesser'
@@ -80,7 +80,7 @@ export const chainLatency = (slots: FxSlot[] | undefined, sampleRate: number, re
     .filter((s) => s.on)
     .reduce((sum, s) => {
       const p = findPlugin(s.plugin)
-      const ring = realtime && p?.manifest.format === 'vst' && isNative() ? NATIVE_DELAY : 0
+      const ring = realtime && p?.manifest.format === 'vst' && isNative() && !emulatedVst.has(p.manifest.id) ? NATIVE_DELAY : 0
       return sum + ring + (p?.latency ? p.latency(s.values) : (p?.manifest.latency ?? 0))
     }, 0) / sampleRate
 

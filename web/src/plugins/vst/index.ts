@@ -66,6 +66,8 @@ export async function vstPackageWith(wasm: ArrayBuffer, dll: ArrayBuffer, fileNa
     name: 'name',
     // リバーブなどの余韻を書き出しで切らないための長さ（秒）。DLL からは分からないので固定
     tail: 4,
+    // プラグインが知らせる遅れ（ほかのトラックとそろえるため）
+    ...(info.latency ? { latency: info.latency } : {}),
     permissions: [],
     params,
     processor: 'processor.js',
@@ -91,7 +93,7 @@ export async function vstPackageFromUrl(url: string): Promise<PluginPackage> {
 async function inspectNative(dll: ArrayBuffer, fileName: string): Promise<VstInspection> {
   const r = await fetch(`${NATIVE_BASE}/vst/open?sr=48000&block=1024&name=${encodeURIComponent(fileName)}`, { method: 'POST', body: dll.slice(0) })
   if (!r.ok) throw new Error(await r.text())
-  const v = (await r.json()) as { id: number; name: string; params: string[]; values: number[] }
+  const v = (await r.json()) as { id: number; name: string; params: string[]; values: number[]; latency?: number }
   void fetch(`${NATIVE_BASE}/vst/close?id=${v.id}`, { method: 'POST' }).catch(() => {})
-  return { name: v.name, uniqueId: 0, vst3: /\.vst3$/i.test(fileName), params: v.params.map((name, i) => ({ name, value: v.values[i] ?? 0 })) }
+  return { name: v.name, uniqueId: 0, vst3: /\.vst3$/i.test(fileName), params: v.params.map((name, i) => ({ name, value: v.values[i] ?? 0 })), latency: v.latency }
 }
