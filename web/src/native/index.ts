@@ -1,4 +1,5 @@
 // ネイティブ版（Tauri）の判定と、ネイティブ側の窓口（wevocal-lib/native の protocol.rs、server.rs）の場所。PWA 版では isNative() が false で、ほかは使わない
+import { rememberNativeFile } from 'pevenmui/web'
 /** ネイティブ側の窓口（独自のスキーム wevocal://。Windows の WebView2 では http://wevocal.localhost）。画面の操作などに使う */
 export const NATIVE_BASE = 'http://wevocal.localhost'
 
@@ -112,7 +113,11 @@ export async function nativeLaunchFiles(): Promise<File[]> {
   const files: File[] = []
   for (const path of paths) {
     const r = await fetch(`${NATIVE_BASE}/file/project?path=${encodeURIComponent(path)}`).catch(() => null)
-    if (r?.ok) files.push(new File([await r.arrayBuffer()], path.split(/[\\/]/).pop() ?? path))
+    if (!r?.ok) continue
+    const file = new File([await r.arrayBuffer()], path.split(/[\\/]/).pop() ?? path)
+    // 場所の分かっているファイルとして覚える（上書き保存で許可を求めない）
+    rememberNativeFile(file, path)
+    files.push(file)
   }
   return files
 }
