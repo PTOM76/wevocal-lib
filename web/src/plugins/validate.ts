@@ -1,7 +1,7 @@
 // プラグインのマニフェストの検査（URL から足すもの。信用しない入力として形を確かめる）
 import type { ParamDef, PluginManifest } from '../../../plugin-sdk'
 
-export type PluginErrorCode = 'fetch' | 'manifest' | 'api' | 'kind' | 'format' | 'id' | 'processor' | 'reserved' | 'vst' | 'wam'
+export type PluginErrorCode = 'fetch' | 'manifest' | 'api' | 'kind' | 'format' | 'id' | 'processor' | 'reserved' | 'vst' | 'wam' | 'jsfx'
 
 export class PluginError extends Error {
   readonly code: PluginErrorCode

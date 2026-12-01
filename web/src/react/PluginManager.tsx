@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Box, Button, IconButton, Tab, Tabs, TextField, Typography } from '@mui/material'
 import { pevenFont } from 'pevenmui'
-import { fetchPackage, fxText, installPackage, installedInstruments, installedPlugins, installedTools, pluginSource, pluginsVersion, removePlugin, subscribePlugins, updatePlugin, vstPackage, vstPackageFromFile, vstPackageFromUrl, wamPackageFromUrl, type PluginPackage } from '../plugins'
+import { fetchPackage, fxText, installPackage, installedInstruments, installedPlugins, installedTools, pluginSource, pluginsVersion, removePlugin, subscribePlugins, updatePlugin, vstPackage, vstPackageFromFile, vstPackageFromUrl, wamPackageFromUrl, jsfxPackageFromFile, jsfxPackageFromUrl, type PluginPackage } from '../plugins'
 import PluginConfirmDialog, { pluginErrorText as errorText } from './PluginConfirmDialog'
 import { isNativeVst, pickVstFolder, readNativeVst, scanNativeVst, setVstFolders, vstFolders, type NativeVst } from '../native'
 import { canInstall as installable, catalogPackage, useCatalog, type CatalogPlugin } from './pluginCatalog'
@@ -12,7 +12,7 @@ export type PluginManagerKey =
   | 'plugins.intro' | 'plugins.url' | 'plugins.add' | 'plugins.empty' | 'plugins.remove' | 'plugins.confirmTitle' | 'plugins.author' | 'plugins.version' | 'plugins.permissions'
   | 'plugins.permissionsNone' | 'plugins.notice' | 'plugins.install' | 'plugins.cancel' | 'plugins.replace' | 'plugins.update' | 'plugins.updated' | 'plugins.upToDate' | 'plugins.noSource'
   | 'plugins.vst.pick' | 'plugins.vst.notice' | 'plugins.vst.warning' | 'plugins.vst.load' | 'plugins.vst.loadHeavy' | 'plugins.error.fetch' | 'plugins.error.vst' | 'plugins.error.wam' | 'plugins.error.manifest' | 'plugins.error.api' | 'plugins.error.kind' | 'plugins.error.format' | 'plugins.error.id' | 'plugins.error.processor' | 'plugins.error.reserved'
-  | 'plugins.warning.folderOnly' | 'plugins.vst.scan' | 'plugins.vst.scanEmpty' | 'plugins.vst.addFolder' | 'plugins.vst.warningNative'
+  | 'plugins.warning.folderOnly' | 'plugins.vst.scan' | 'plugins.vst.scanEmpty' | 'plugins.vst.addFolder' | 'plugins.vst.warningNative' | 'plugins.jsfx.pick' | 'plugins.error.jsfx'
 
 export type PluginManagerCatalogKey =
   | 'plugins.catalog' | 'plugins.catalog.search' | 'plugins.catalog.loading' | 'plugins.catalog.error' | 'plugins.catalog.empty' | 'plugins.catalog.unsupported' | 'plugins.catalog.installed' | 'plugins.catalog.source'
@@ -65,6 +65,7 @@ export default function PluginManager(p: PluginManagerProps) {
   const [pending, setPending] = useState<PluginPackage | null>(null)
 
   const fileInput = useRef<HTMLInputElement>(null)
+  const jsfxInput = useRef<HTMLInputElement>(null)
   useEffect(() => {
     let active = true
     void Promise.all(list.map((plugin) => pluginSource(plugin.manifest.id))).then((sources) => {
@@ -84,8 +85,8 @@ export default function PluginManager(p: PluginManagerProps) {
     try {
       const u = url.trim()
       // .dll、.vst3 で終わる URL は VST として取り込む（試験的機能がオンのとき）
-      // .js で終わる URL は WebAudio Modules として取り込む
-      await offer(p.vst && /\.(dll|vst3)(\?.*)?$/i.test(u) ? await vstPackageFromUrl(u) : /\.m?js(\?.*)?$/i.test(u) ? await wamPackageFromUrl(u) : await fetchPackage(u))
+      // .js で終わる URL は WebAudio Modules、.jsfx で終わる URL は JSFX として取り込む
+      await offer(/\.jsfx(\?.*)?$/i.test(u) ? await jsfxPackageFromUrl(u) : p.vst && /\.(dll|vst3)(\?.*)?$/i.test(u) ? await vstPackageFromUrl(u) : /\.m?js(\?.*)?$/i.test(u) ? await wamPackageFromUrl(u) : await fetchPackage(u))
     } catch (e) {
       setError(errorText(t, e))
     } finally {
@@ -107,6 +108,21 @@ export default function PluginManager(p: PluginManagerProps) {
       if (fileInput.current) fileInput.current.value = ''
     }
   }
+  /** JSFX のファイルを選んだとき */
+  const pickJsfx = async (file: File | undefined) => {
+    if (!file) return
+    setBusy(true)
+    setError('')
+    setWarning('')
+    try {
+      await offer(await jsfxPackageFromFile(file))
+    } catch (e) {
+      setError(errorText(t, e))
+    } finally {
+      setBusy(false)
+      if (jsfxInput.current) jsfxInput.current.value = ''
+    }
+  }
   const installFromCatalog = async (entry: CatalogPlugin) => {
     setBusy(true)
     setError('')
@@ -119,8 +135,8 @@ export default function PluginManager(p: PluginManagerProps) {
       setBusy(false)
     }
   }
-  // VST は確認せずにそのまま入れる。ほかは確認のダイアログを出す
-  const offer = (pkg: PluginPackage) => (pkg.manifest.format === 'vst' ? install(pkg) : setPending(pkg))
+  // VST と JSFX（手元のファイル）は確認せずにそのまま入れる。ほかは確認のダイアログを出す
+  const offer = (pkg: PluginPackage) => (pkg.manifest.format === 'vst' || pkg.manifest.id.startsWith('jsfx.') ? install(pkg) : setPending(pkg))
   async function install(pkg = pending) {
     if (!pkg) return
     setBusy(true)
@@ -197,6 +213,12 @@ export default function PluginManager(p: PluginManagerProps) {
         <TextField size="small" fullWidth value={url} onChange={(e) => setUrl(e.target.value)} placeholder={t('plugins.url')} error={!!error} helperText={error || undefined} />
         <Button size="small" disabled={busy || !url.trim()} onClick={() => void fetchIt()} sx={{ flexShrink: 0, alignSelf: 'flex-start', height: 40 }}>
           {t('plugins.add')}
+        </Button>
+      </Box>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        <input ref={jsfxInput} type="file" accept=".jsfx,.txt,.eel,text/plain" hidden onChange={(e) => void pickJsfx(e.target.files?.[0])} />
+        <Button size="small" disabled={busy} onClick={() => jsfxInput.current?.click()}>
+          {t('plugins.jsfx.pick')}
         </Button>
       </Box>
       {p.vst && (
