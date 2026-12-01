@@ -1,5 +1,5 @@
 // ネイティブ版で、VST 自身の画面を Windows のウィンドウに出す（wevocal-lib/native の editor.rs）。画面用のインスタンスを音の処理とは別に開き、
-// 画面で動いたつまみは取りに行って onChange で FX の項目に入れ、FX の項目の値は画面用のインスタンスに送る。ダイアログの中には、別のウィンドウで出していることと、前に出すボタンを置く
+// 画面で動いたつまみは取りに行って onChange で FX の項目に入れ、FX の項目の値は画面用のインスタンスに送る。画面は FX のダイアログの中に埋め込む（サブウィンドウでも）
 import type { GuiHandle } from '../../../../plugin-sdk'
 import type { PluginPackage } from '../external'
 import { NATIVE_BASE } from '../../native'
@@ -31,9 +31,11 @@ export async function mountNativeVstGui(pkg: PluginPackage, el: HTMLElement, val
   const { id } = (await opened.json()) as { id: number }
   const close = () => void fetch(`${NATIVE_BASE}/vst/close?id=${id}`, { method: 'POST' }).catch(() => {})
   await sendValues(id, byIndex(values))
-  // FX のダイアログがアプリのメインのウィンドウにあれば、その中に埋め込む（サブウィンドウなら別のウィンドウで開く）
-  const embed = el.ownerDocument.defaultView === window
-  const dpr = () => window.devicePixelRatio || 1
+  // FX のダイアログの中に埋め込む。サブウィンドウにあるときは、そのウィンドウのタイトルを一時的に印にして、ネイティブ側に探してもらう
+  const win = el.ownerDocument.defaultView ?? window
+  const sub = win !== window
+  const embed = true
+  const dpr = () => win.devicePixelRatio || 1
   const box = document.createElement('div')
   el.append(box)
   const title = encodeURIComponent(pkg.manifest.lang?.ja_jp?.name ?? pkg.manifest.id)
@@ -41,11 +43,20 @@ export async function mountNativeVstGui(pkg: PluginPackage, el: HTMLElement, val
     const r = box.getBoundingClientRect()
     return { x: Math.round(r.left * dpr()), y: Math.round(r.top * dpr()), visible: box.isConnected && r.width > 0 }
   }
-  const show = () => {
+  const mark = `__wevocal_embed_${id}__`
+  const prevTitle = win.document.title
+  const show = async () => {
+    if (sub) {
+      win.document.title = mark
+      // ウィンドウのタイトルに反映されるのを待つ（アプリがページのタイトルを窓のタイトルにする）
+      await new Promise((r) => setTimeout(r, 200))
+    }
     const p = at()
-    return fetch(`${NATIVE_BASE}/vst/editor/open?id=${id}&title=${title}${embed ? `&x=${p.x}&y=${p.y}` : ''}`, { method: 'POST' })
+    return fetch(`${NATIVE_BASE}/vst/editor/open?id=${id}&title=${title}${embed ? `&x=${p.x}&y=${p.y}` : ''}${sub ? `&parent=${encodeURIComponent(mark)}` : ''}`, { method: 'POST' })
   }
-  if (!(await show()).ok) {
+  const opened2 = await show().catch(() => null)
+  if (!opened2?.ok) {
+    if (sub) win.document.title = prevTitle
     box.remove()
     close()
     return null
@@ -61,6 +72,8 @@ export async function mountNativeVstGui(pkg: PluginPackage, el: HTMLElement, val
       const text = r?.ok ? await r.text() : ''
       size = text ? (JSON.parse(text) as { w: number; h: number }) : null
     }
+    // 埋め込みが済んだら、サブウィンドウのタイトルを戻す
+    if (sub) win.document.title = prevTitle
     if (size) {
       box.style.width = `${size.w / dpr()}px`
       box.style.height = `${size.h / dpr()}px`
@@ -74,7 +87,7 @@ export async function mountNativeVstGui(pkg: PluginPackage, el: HTMLElement, val
         last = key
         void fetch(`${NATIVE_BASE}/vst/editor/move?id=${id}&x=${p.x}&y=${p.y}&show=${p.visible ? 1 : 0}`, { method: 'POST' }).catch(() => {})
       }
-      raf = requestAnimationFrame(follow)
+      raf = win.requestAnimationFrame(follow)
     }
     follow()
   } else {
@@ -100,7 +113,7 @@ export async function mountNativeVstGui(pkg: PluginPackage, el: HTMLElement, val
     update: (v) => void sendValues(id, byIndex(v)).catch(() => {}),
     dispose: () => {
       alive = false
-      cancelAnimationFrame(raf)
+      win.cancelAnimationFrame(raf)
       clearInterval(timer)
       box.remove()
       close()

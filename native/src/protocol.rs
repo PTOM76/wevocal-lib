@@ -153,6 +153,7 @@ impl Host {
             (Some(x), Some(y)) => Some((x, y)),
             _ => None,
         };
+        let parent = q.get("parent").cloned();
         run(Box::new(move || {
             let (a, b, c) = (p.clone(), p.clone(), p);
             // 画面の更新は、音の処理が使っている間は飛ばす（UI のスレッドを待たせない）
@@ -162,7 +163,9 @@ impl Host {
                 }
             });
             let close = Box::new(move || c.lock().unwrap().editor_close());
-            if let Err(e) = crate::editor::open(id, &title, owner, embed, |hwnd| a.lock().unwrap().editor_open(hwnd), idle, close) {
+            // parent（タイトル）があれば、そのウィンドウ（サブウィンドウの FX のダイアログ）に埋め込む。見つからなければアプリのメインのウィンドウ
+            let host = parent.as_deref().map(crate::editor::find_window).filter(|h| *h != 0).unwrap_or(owner);
+            if let Err(e) = crate::editor::open(id, &title, host, embed, |hwnd| a.lock().unwrap().editor_open(hwnd), idle, close) {
                 eprintln!("VST editor: {e}");
             }
         }));

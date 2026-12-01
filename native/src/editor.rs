@@ -118,6 +118,12 @@ pub fn open(id: u32, title: &str, owner: isize, embed: Option<(i32, i32)>, open:
     Ok(())
 }
 
+/// タイトルでトップレベルのウィンドウを探す（無ければ 0）。サブウィンドウに埋め込むとき、画面の側が一時的に付けた印のタイトルで探す
+pub fn find_window(title: &str) -> isize {
+    let t = wide(title);
+    unsafe { FindWindowW(std::ptr::null(), t.as_ptr()) as isize }
+}
+
 /// 埋め込んだ画面を動かす（中身の座標。物理ピクセル）。show が偽なら隠す
 pub fn move_to(id: u32, x: i32, y: i32, show: bool) {
     let hwnd = OPEN.lock().unwrap().iter().find(|o| o.id == id).map(|o| o.hwnd);
