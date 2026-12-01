@@ -116,7 +116,10 @@ const ASSIGN = new Set(['=', '+=', '-=', '*=', '/=', '%=', '^=', '|=', '&=', '~=
 export class Parser {
   private p = 0
   readonly fns = new Map<string, FnDef>()
-  constructor(private readonly toks: Tok[]) {}
+  private readonly toks: Tok[]
+  constructor(toks: Tok[]) {
+    this.toks = toks
+  }
 
   static parse(src: string, fns?: Map<string, FnDef>): { body: Node; fns: Map<string, FnDef> } {
     const ps = new Parser(tokenize(src))
@@ -230,11 +233,11 @@ export class Parser {
     for (;;) {
       const t = this.peek()
       const prec = t.k === 'op' ? BIN[t.v] : undefined
-      if (prec === undefined || prec < min) return a
+      if (t.k !== 'op' || prec === undefined || prec < min) return a
       this.p++
       // ^ は右から
       const b = this.binary(t.v === '^' ? prec : prec + 1)
-      a = { t: 'bin', op: t.v as string, a, b }
+      a = { t: 'bin', op: t.v, a, b }
     }
   }
 
@@ -341,13 +344,16 @@ export class Gen {
   readonly globals = new Set<string>()
   private temps = 0
   private tempNames: string[] = []
-  constructor(
-    private readonly fns: Map<string, FnDef>,
-    /** スライダーの変数（slider1 → その名前）。名前で書いたスライダーは、その変数と同じものにする */
-    private readonly alias: Map<string, string>,
-    /** 関数の中の引数と local（EEL2 の名前 → JS の名前） */
-    private readonly scope: Map<string, string> = new Map(),
-  ) {}
+  private readonly fns: Map<string, FnDef>
+  /** スライダーの変数（slider1 → その名前）。名前で書いたスライダーは、その変数と同じものにする */
+  private readonly alias: Map<string, string>
+  /** 関数の中の引数と local（EEL2 の名前 → JS の名前） */
+  private readonly scope: Map<string, string>
+  constructor(fns: Map<string, FnDef>, alias: Map<string, string>, scope: Map<string, string> = new Map()) {
+    this.fns = fns
+    this.alias = alias
+    this.scope = scope
+  }
 
   /** 文の並びと値の式。宣言する一時変数も返す */
   body(n: Node): { code: string; result: string } {
