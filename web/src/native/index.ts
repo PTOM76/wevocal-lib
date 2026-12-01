@@ -123,3 +123,12 @@ export async function readReaperJsfx(path: string): Promise<string | null> {
   const r = await fetch(`${NATIVE_BASE}/jsfx/file?path=${encodeURIComponent(path)}`).catch(() => null)
   return r?.ok ? r.text() : null
 }
+/** フォルダーを選ぶ画面を出す（ネイティブ版。選ばなければ null） */
+export const pickNativeFolder = () => pickVstFolder()
+
+/** フォルダーの中（サブフォルダーも）から、ファイルを名前で探す（ネイティブ版。名前（小文字）→ 場所） */
+export async function findNativeFiles(dir: string, names: string[]): Promise<Record<string, string>> {
+  if (!isNative()) return {}
+  const r = await fetch(`${NATIVE_BASE}/file/find`, { method: 'POST', body: JSON.stringify({ dir, names }) }).catch(() => null)
+  return r?.ok ? r.json() : {}
+}

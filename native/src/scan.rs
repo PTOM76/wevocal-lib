@@ -126,6 +126,33 @@ pub fn read_reaper_jsfx(rel: &str) -> Option<Vec<u8>> {
     None
 }
 
+/// フォルダーの中（サブフォルダーも。深さ 8 まで）から、名前が一致するファイルを探す（名前は小文字で比べる。名前 → 最初に見つけた場所）
+pub fn find_files(dir: &str, names: &[String]) -> std::collections::HashMap<String, String> {
+    let want: std::collections::HashSet<String> = names.iter().map(|n| n.to_lowercase()).collect();
+    let mut out = std::collections::HashMap::new();
+    fn walk(d: &Path, depth: u32, want: &std::collections::HashSet<String>, out: &mut std::collections::HashMap<String, String>) {
+        if out.len() >= want.len() {
+            return;
+        }
+        let Ok(rd) = std::fs::read_dir(d) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if depth < 8 {
+                    walk(&p, depth + 1, want, out);
+                }
+            } else {
+                let name = e.file_name().to_string_lossy().to_lowercase();
+                if want.contains(&name) && !out.contains_key(&name) {
+                    out.insert(name, p.to_string_lossy().to_string());
+                }
+            }
+        }
+    }
+    walk(Path::new(dir), 0, &want, &mut out);
+    out
+}
+
 /** 音声ファイルを場所から読む（拡張子が音声のものだけ。ほかの DAW から読み込んだプロジェクトの、見つからない音声を元の場所から探す） */
 pub fn read_audio(path: &str) -> Option<Vec<u8>> {
     let lower = path.to_lowercase();

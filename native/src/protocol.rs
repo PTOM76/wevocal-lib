@@ -286,6 +286,15 @@ impl Host {
                 crate::scan::set_extra_roots(serde_json::from_slice(req.body()).unwrap_or_default());
                 Ok(serde_json::to_vec(&crate::scan::scan()).unwrap_or_default())
             }
+            // フォルダーの中からファイルを名前で探す（本文は {"dir": "…", "names": ["a.wav", …]}。答えは 名前（小文字）→ 場所）
+            ("POST", "/file/find") => {
+                let v: serde_json::Value = serde_json::from_slice(req.body()).unwrap_or_default();
+                let dir = v["dir"].as_str().unwrap_or("").to_string();
+                let names: Vec<String> = v["names"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+                Ok(serde_json::to_vec(&crate::scan::find_files(&dir, &names)).unwrap_or_default())
+            }
+            // ファイルの出し入れ（fs.rs。画面のファイルの仕組みの代わり）
+            (m, p) if p.starts_with("/fs/") => crate::fs::handle(m, p, &query, req.body()).unwrap_or_else(|| Err("not found".into())).map_err(|e| (StatusCode::BAD_REQUEST, e)),
             ("GET", "/jsfx/file") => query.get("path").and_then(|p| crate::scan::read_reaper_jsfx(p)).ok_or((StatusCode::NOT_FOUND, "not found".to_string())),
             ("GET", "/vst/pickdir") => Ok(serde_json::to_vec(&crate::scan::pick_folder()).unwrap_or_default()),
             ("GET", "/vst/file") => query.get("path").and_then(|p| crate::scan::read_plugin(p)).ok_or((StatusCode::FORBIDDEN, "not a plugin".to_string())),
