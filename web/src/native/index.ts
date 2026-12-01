@@ -34,8 +34,33 @@ export interface NativeVst {
   bits: number
 }
 
+const FOLDERS_KEY = 'wevocal.vstFolders'
+
+/** 利用者が足した、VST を探すフォルダー */
+export function vstFolders(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(FOLDERS_KEY) ?? '[]') as string[]
+  } catch {
+    return []
+  }
+}
+
+export function setVstFolders(dirs: string[]) {
+  try {
+    localStorage.setItem(FOLDERS_KEY, JSON.stringify(dirs))
+  } catch {}
+  scanned = null
+}
+
+/** フォルダーを選ぶ画面を出す（選ばなければ null） */
+export async function pickVstFolder(): Promise<string | null> {
+  const r = await fetch(`${NATIVE_BASE}/vst/pickdir`)
+  if (!r.ok) throw new Error(await r.text())
+  return r.json()
+}
+
 export async function scanNativeVst(): Promise<NativeVst[]> {
-  const r = await fetch(`${NATIVE_BASE}/vst/scan`)
+  const r = await fetch(`${NATIVE_BASE}/vst/scan`, { method: 'POST', body: JSON.stringify(vstFolders()) })
   if (!r.ok) throw new Error(await r.text())
   return r.json()
 }

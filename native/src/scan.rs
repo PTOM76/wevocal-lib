@@ -10,7 +10,20 @@ fn roots() -> Vec<PathBuf> {
             out.push(pf.join(sub));
         }
     }
+    out.extend(EXTRA.lock().unwrap().iter().cloned());
     out
+}
+
+/// 利用者が足したフォルダー（画面が探すたびに渡す）
+static EXTRA: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+pub fn set_extra_roots(dirs: Vec<String>) {
+    *EXTRA.lock().unwrap() = dirs.into_iter().map(PathBuf::from).collect();
+}
+
+/// フォルダーを選ぶ画面を出す（選ばなければ None）
+pub fn pick_folder() -> Option<String> {
+    rfd::FileDialog::new().pick_folder().map(|p| p.to_string_lossy().to_string())
 }
 
 /// 見つけた VST（場所、ファイル名、VST3 か、32 ビットか）

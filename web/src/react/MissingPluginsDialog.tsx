@@ -47,7 +47,7 @@ export default function MissingPluginsDialog(p: {
     setBusy(true)
     setError('')
     try {
-      setPending(await vstPackage(hit.data, hit.vst.name))
+      await offer(await vstPackage(hit.data, hit.vst.name))
     } catch (e) {
       setError(pluginErrorText(t, e))
     } finally {
@@ -59,19 +59,21 @@ export default function MissingPluginsDialog(p: {
     setBusy(true)
     setError('')
     try {
-      setPending(await catalogPackage(entry, p.vst))
+      await offer(await catalogPackage(entry, p.vst))
     } catch (e) {
       setError(pluginErrorText(t, e))
     } finally {
       setBusy(false)
     }
   }
-  const install = async () => {
-    if (!pending) return
+  // VST は確認せずにそのまま入れる。ほかは確認のダイアログを出す
+  const offer = (pkg: PluginPackage) => (pkg.manifest.format === 'vst' ? install(pkg) : setPending(pkg))
+  async function install(pkg = pending) {
+    if (!pkg) return
     setBusy(true)
     setError('')
     try {
-      await installPackage(pending)
+      await installPackage(pkg)
       setPending(null)
     } catch (e) {
       setError(pluginErrorText(t, e))

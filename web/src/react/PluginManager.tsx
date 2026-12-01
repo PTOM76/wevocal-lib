@@ -4,7 +4,7 @@ import { Box, Button, IconButton, Tab, Tabs, TextField, Typography } from '@mui/
 import { pevenFont } from 'pevenmui'
 import { fetchPackage, fxText, installPackage, installedInstruments, installedPlugins, installedTools, pluginSource, pluginsVersion, removePlugin, subscribePlugins, updatePlugin, vstPackage, vstPackageFromFile, vstPackageFromUrl, wamPackageFromUrl, type PluginPackage } from '../plugins'
 import PluginConfirmDialog, { pluginErrorText as errorText } from './PluginConfirmDialog'
-import { isNative, readNativeVst, scanNativeVst, type NativeVst } from '../native'
+import { isNative, pickVstFolder, readNativeVst, scanNativeVst, setVstFolders, vstFolders, type NativeVst } from '../native'
 import { canInstall as installable, catalogPackage, useCatalog, type CatalogPlugin } from './pluginCatalog'
 
 /** この画面が使う訳文のキー（アプリの訳文に同じキーを置く） */
@@ -12,7 +12,7 @@ export type PluginManagerKey =
   | 'plugins.intro' | 'plugins.url' | 'plugins.add' | 'plugins.empty' | 'plugins.remove' | 'plugins.confirmTitle' | 'plugins.author' | 'plugins.version' | 'plugins.permissions'
   | 'plugins.permissionsNone' | 'plugins.notice' | 'plugins.install' | 'plugins.cancel' | 'plugins.replace' | 'plugins.update' | 'plugins.updated' | 'plugins.upToDate' | 'plugins.noSource'
   | 'plugins.vst.pick' | 'plugins.vst.notice' | 'plugins.vst.warning' | 'plugins.vst.load' | 'plugins.vst.loadHeavy' | 'plugins.error.fetch' | 'plugins.error.vst' | 'plugins.error.wam' | 'plugins.error.manifest' | 'plugins.error.api' | 'plugins.error.kind' | 'plugins.error.format' | 'plugins.error.id' | 'plugins.error.processor' | 'plugins.error.reserved'
-  | 'plugins.warning.folderOnly' | 'plugins.vst.scan' | 'plugins.vst.scanEmpty' | 'plugins.vst.noticeNative' | 'plugins.vst.warningNative'
+  | 'plugins.warning.folderOnly' | 'plugins.vst.scan' | 'plugins.vst.scanEmpty' | 'plugins.vst.addFolder' | 'plugins.vst.warningNative'
 
 export type PluginManagerCatalogKey =
   | 'plugins.catalog' | 'plugins.catalog.search' | 'plugins.catalog.loading' | 'plugins.catalog.error' | 'plugins.catalog.empty' | 'plugins.catalog.unsupported' | 'plugins.catalog.installed' | 'plugins.catalog.source'
@@ -85,7 +85,7 @@ export default function PluginManager(p: PluginManagerProps) {
       const u = url.trim()
       // .dll、.vst3 で終わる URL は VST として取り込む（試験的機能がオンのとき）
       // .js で終わる URL は WebAudio Modules として取り込む
-      setPending(p.vst && /\.(dll|vst3)(\?.*)?$/i.test(u) ? await vstPackageFromUrl(u) : /\.m?js(\?.*)?$/i.test(u) ? await wamPackageFromUrl(u) : await fetchPackage(u))
+      await offer(p.vst && /\.(dll|vst3)(\?.*)?$/i.test(u) ? await vstPackageFromUrl(u) : /\.m?js(\?.*)?$/i.test(u) ? await wamPackageFromUrl(u) : await fetchPackage(u))
     } catch (e) {
       setError(errorText(t, e))
     } finally {
@@ -99,7 +99,7 @@ export default function PluginManager(p: PluginManagerProps) {
     setError('')
     setWarning('')
     try {
-      setPending(await vstPackageFromFile(file))
+      await offer(await vstPackageFromFile(file))
     } catch (e) {
       setError(errorText(t, e))
     } finally {
@@ -112,20 +112,22 @@ export default function PluginManager(p: PluginManagerProps) {
     setError('')
     setWarning('')
     try {
-      setPending(await catalogPackage(entry, p.vst))
+      await offer(await catalogPackage(entry, p.vst))
     } catch (e) {
       setError(errorText(t, e))
     } finally {
       setBusy(false)
     }
   }
-  const install = async () => {
-    if (!pending) return
+  // VST は確認せずにそのまま入れる。ほかは確認のダイアログを出す
+  const offer = (pkg: PluginPackage) => (pkg.manifest.format === 'vst' ? install(pkg) : setPending(pkg))
+  async function install(pkg = pending) {
+    if (!pkg) return
     setBusy(true)
     setError('')
     setWarning('')
     try {
-      const cached = await installPackage(pending)
+      const cached = await installPackage(pkg)
       if (!cached) setWarning(t('plugins.warning.folderOnly'))
       setPending(null)
       setUrl('')
@@ -148,12 +150,31 @@ export default function PluginManager(p: PluginManagerProps) {
       setBusy(false)
     }
   }
+  // VST を探すフォルダーを足す（足したら探し直す）
+  const [folders, setFolders] = useState(vstFolders)
+  const saveFolders = (dirs: string[]) => {
+    setVstFolders(dirs)
+    setFolders(dirs)
+    if (found) void scan()
+  }
+  const addFolder = async () => {
+    try {
+      const dir = await pickVstFolder()
+      if (dir && !folders.includes(dir)) {
+        setVstFolders([...folders, dir])
+        setFolders([...folders, dir])
+        await scan()
+      }
+    } catch (e) {
+      setError(errorText(t, e))
+    }
+  }
   const pickNative = async (v: NativeVst) => {
     setBusy(true)
     setError('')
     setWarning('')
     try {
-      setPending(await vstPackage(await readNativeVst(v.path), v.name))
+      await offer(await vstPackage(await readNativeVst(v.path), v.name))
     } catch (e) {
       setError(errorText(t, e))
     } finally {
@@ -185,13 +206,28 @@ export default function PluginManager(p: PluginManagerProps) {
             {t('plugins.vst.pick')}
           </Button>
           {native && (
-            <Button size="small" disabled={busy} onClick={() => void scan()}>
-              {t('plugins.vst.scan')}
-            </Button>
+            <>
+              <Button size="small" disabled={busy} onClick={() => void scan()}>
+                {t('plugins.vst.scan')}
+              </Button>
+              <Button size="small" disabled={busy} onClick={() => void addFolder()}>
+                {t('plugins.vst.addFolder')}
+              </Button>
+            </>
           )}
-          <Typography sx={{ fontSize: pevenFont('sm'), color: 'text.secondary' }}>{t(native ? 'plugins.vst.noticeNative' : 'plugins.vst.notice')}</Typography>
+          {!native && <Typography sx={{ fontSize: pevenFont('sm'), color: 'text.secondary' }}>{t('plugins.vst.notice')}</Typography>}
         </Box>
       )}
+      {p.vst && native && folders.map((dir) => (
+        <Box key={dir} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <Typography noWrap sx={{ flex: 1, minWidth: 0, fontSize: pevenFont('sm'), color: 'text.secondary' }}>
+            {dir}
+          </Typography>
+          <IconButton size="small" aria-label={t('plugins.remove')} title={t('plugins.remove')} disabled={busy} onClick={() => saveFolders(folders.filter((d) => d !== dir))}>
+            ×
+          </IconButton>
+        </Box>
+      ))}
       {p.vst && found && (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, maxHeight: 240, overflow: 'auto' }}>
           {!found.length && <Typography sx={{ fontSize: pevenFont('sm'), color: 'text.secondary' }}>{t('plugins.vst.scanEmpty')}</Typography>}
