@@ -4,7 +4,7 @@ import { Box, Button, IconButton, Tab, Tabs, TextField, Typography } from '@mui/
 import { pevenFont } from 'pevenmui'
 import { fetchPackage, fxText, installPackage, installedInstruments, installedPlugins, installedTools, pluginSource, pluginsVersion, removePlugin, subscribePlugins, updatePlugin, vstPackage, vstPackageFromFile, vstPackageFromUrl, wamPackageFromUrl, type PluginPackage } from '../plugins'
 import PluginConfirmDialog, { pluginErrorText as errorText } from './PluginConfirmDialog'
-import { isNative, pickVstFolder, readNativeVst, scanNativeVst, setVstFolders, vstFolders, type NativeVst } from '../native'
+import { isNativeVst, pickVstFolder, readNativeVst, scanNativeVst, setVstFolders, vstFolders, type NativeVst } from '../native'
 import { canInstall as installable, catalogPackage, useCatalog, type CatalogPlugin } from './pluginCatalog'
 
 /** この画面が使う訳文のキー（アプリの訳文に同じキーを置く） */
@@ -181,7 +181,7 @@ export default function PluginManager(p: PluginManagerProps) {
       setBusy(false)
     }
   }
-  const native = isNative()
+  const native = isNativeVst()
   const filteredCatalog = catalog.filter((entry) => `${entry.name} ${entry.author} ${entry.description} ${entry.categories.join(' ')} ${entry.keywords.join(' ')}`.toLocaleLowerCase().includes(catalogQuery.trim().toLocaleLowerCase()))
 
   return (

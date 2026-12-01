@@ -3,7 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Box, Button, DialogActions, DialogContent, Typography } from '@mui/material'
 import { WindowDialog, pevenFont } from 'pevenmui'
 import { findPlugin, installPackage, pluginsVersion, subscribePlugins, vstPackage, type PluginPackage } from '../plugins'
-import { findLocalVst, isNative, type NativeVst } from '../native'
+import { findLocalVst, isNativeVst, type NativeVst } from '../native'
 import PluginConfirmDialog, { pluginErrorText } from './PluginConfirmDialog'
 import { canInstall, catalogPackage, findCatalogEntry, useCatalog, type CatalogPlugin } from './pluginCatalog'
 import type { PluginManagerCatalogKey, PluginManagerKey } from './PluginManager'
@@ -31,7 +31,7 @@ export default function MissingPluginsDialog(p: {
   // ネイティブ版: このパソコンの VST から、同じ DLL を探す（id → 見つけたもの）
   const [local, setLocal] = useState<Record<string, { vst: NativeVst; data: ArrayBuffer }>>({})
   useEffect(() => {
-    if (!p.open || !p.vst || !isNative()) return
+    if (!p.open || !p.vst || !isNativeVst()) return
     let alive = true
     void (async () => {
       for (const id of p.ids.filter((x) => x.startsWith('vst.'))) {

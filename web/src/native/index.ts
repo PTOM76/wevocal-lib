@@ -5,6 +5,9 @@ export const NATIVE_BASE = 'http://wevocal.localhost'
 /** ネイティブ版の画面か（Tauri が置く印。Worker の中では分からないので、画面側で調べて Worker に渡す） */
 export const isNative = (): boolean => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
+/** ネイティブ側で VST を動かせるか（Windows のネイティブ版だけ。ほかの OS はエミュレーターで動かす） */
+export const isNativeVst = (): boolean => isNative() && typeof navigator !== 'undefined' && /Windows/.test(navigator.userAgent)
+
 /** 音の処理を呼ぶ窓口（127.0.0.1。独自のスキームより速い）。base に path を足し、t= にトークンを付けて呼ぶ */
 export interface NativeServer {
   base: string
@@ -80,7 +83,7 @@ let scanned: Promise<NativeVst[]> | null = null
  */
 export async function findLocalVst(id: string): Promise<{ vst: NativeVst; data: ArrayBuffer } | null> {
   const m = /^vst\.(.+)-([0-9a-f]{12})$/.exec(id)
-  if (!m || !isNative()) return null
+  if (!m || !isNativeVst()) return null
   scanned ??= scanNativeVst().catch(() => [])
   const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
   for (const v of await scanned) {

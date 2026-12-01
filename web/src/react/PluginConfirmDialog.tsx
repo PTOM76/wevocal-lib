@@ -1,5 +1,5 @@
 // プラグインを導入する前の確認（作者、版、権限を見せる。PluginManager と MissingPluginsDialog で共通）
-import { isNative } from '../native'
+import { isNativeVst } from '../native'
 import { Box, Button, DialogActions, DialogContent, Typography } from '@mui/material'
 import { WindowDialog, pevenFont } from 'pevenmui'
 import { fxText, installedPlugins, PluginError, type PluginPackage } from '../plugins'
@@ -39,7 +39,7 @@ export default function PluginConfirmDialog(p: {
               {t('plugins.permissions')}: {pm.permissions?.length ? pm.permissions.join(', ') : t('plugins.permissionsNone')}
             </Typography>
             {/* VST: 動かないかもしれない注意と、重さの目安 */}
-            {pm.format === 'vst' && <Typography sx={{ fontSize: pevenFont('sm'), color: 'warning.main', mt: 1 }}>{t(isNative() ? 'plugins.vst.warningNative' : 'plugins.vst.warning')}</Typography>}
+            {pm.format === 'vst' && <Typography sx={{ fontSize: pevenFont('sm'), color: 'warning.main', mt: 1 }}>{t(isNativeVst() ? 'plugins.vst.warningNative' : 'plugins.vst.warning')}</Typography>}
             {pm.format === 'vst' && p.pending?.load !== undefined && (
               <Typography sx={{ fontSize: pevenFont('sm'), color: p.pending.load >= 1 ? 'warning.main' : 'text.secondary' }}>
                 {t(p.pending.load >= 1 ? 'plugins.vst.loadHeavy' : 'plugins.vst.load', { n: Math.max(1, Math.round(p.pending.load * 100)) })}

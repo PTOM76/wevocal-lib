@@ -7,7 +7,7 @@ import { processorName, type PluginManifest } from '../../../../plugin-sdk'
 import { inspectVst, type VstInspection } from './inspect'
 import { loadBridge } from './bridge'
 import { vstProcessorSource } from './processor'
-import { isNative, NATIVE_BASE } from '../../native'
+import { isNativeVst, NATIVE_BASE } from '../../native'
 
 /** id に使える形にする */
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'vst'
@@ -40,7 +40,7 @@ export async function vstPackageWith(wasm: ArrayBuffer, dll: ArrayBuffer, fileNa
   let info: VstInspection
   try {
     // ネイティブ版は、ネイティブ側で開いて調べる（エミュレーターで動かない VST も導入できる）。開けないときはネイティブ側の理由を出す
-    info = isNative() ? await inspectNative(dll, fileName) : await inspectVst(wasm, dll)
+    info = isNativeVst() ? await inspectNative(dll, fileName) : await inspectVst(wasm, dll)
   } catch (e) {
     // DLL でない、エミュレーターが対応していない命令や API を使っている、など。理由をそのまま添える
     console.error('Failed to initialize VST plugin', { fileName, error: e })

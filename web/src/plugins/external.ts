@@ -3,7 +3,7 @@ import { FxBase, SMOOTH } from '../../../plugin-sdk/FxBase'
 import { addLoadGuard, autoBypassEnabled, clearLoad, countProcessor, loadOf, reportLoad, setOverloaded } from './registry'
 import { mountVstGui } from './vst/gui'
 import { createNativeVstNode, type NativeVstNode } from './vst/nativeRing'
-import { isNative } from '../native'
+import { isNativeVst } from '../native'
 import { readySnapshot, vstSnapshot } from './vst/snapshot'
 import { processorName, type FxPlugin, type HostInfo, type PluginManifest } from '../../../plugin-sdk'
 
@@ -131,7 +131,7 @@ class WorkletFx extends FxBase {
 
   protected build() {
     // ネイティブ版の再生（リアルタイム）では、VST をネイティブ側で動かす。作れなければ（VST3、32 ビットなど）エミュレーターで動かす
-    if (this.pkg.manifest.format === 'vst' && this.ctx instanceof AudioContext && isNative()) {
+    if (this.pkg.manifest.format === 'vst' && this.ctx instanceof AudioContext && isNativeVst()) {
       this.waiting = true
       super.setOn(false)
       void createNativeVstNode(this.ctx, this.pkg, this.state, this.sidechainIn ? 2 : 1).then((n) => {

@@ -5,14 +5,14 @@ import type { FxSlot, HostInfo } from '../../../plugin-sdk'
 import { createFxChain, findPlugin, isNeutralChain, preloadFx } from './host'
 import { externalPackage } from './external'
 import { renderNativeVst } from './vst/nativeOffline'
-import { isNative } from '../native'
+import { isNativeVst } from '../native'
 
 /** 音声に FX の列を掛ける（余韻は足さず、長さは元のまま） */
 export async function applyFx(clip: Clip, slots: FxSlot[], host: HostInfo): Promise<Clip> {
   const len = clip.channels[0]?.length ?? 0
   if (!len || isNeutralChain(slots)) return clip
   // ネイティブ版は、VST の項目をネイティブ側で掛け、ほかの続いている項目をまとめて掛ける（列の順に通す）
-  if (isNative() && slots.some((s) => s.on && nativePkg(s))) {
+  if (isNativeVst() && slots.some((s) => s.on && nativePkg(s))) {
     let out = clip
     let run: FxSlot[] = []
     const flush = async () => {
