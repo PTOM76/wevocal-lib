@@ -129,7 +129,13 @@ function parseSections(info: JsfxInfo) {
  * 処理の本体（関数を返す式）。返す関数を呼ぶと、区切りの関数とスライダーの出し入れをまとめたものが返る。
  * processor の中と、テストで使う
  */
-export function compileJsfx(info: JsfxInfo, memory = 1 << 20): string {
+/** JSFX のメモリの大きさ（64 ビットの小数の数） */
+export const JSFX_MEMORY = 1 << 20
+
+/** 再生している JSFX の、共有のメモリ（プラグインの id → メモリと変数。画面が音の処理の状態を描くのに使う。最後に作ったもの） */
+export const jsfxShared = new Map<string, { M: SharedArrayBuffer; V: SharedArrayBuffer }>()
+
+export function compileJsfx(info: JsfxInfo, memory = JSFX_MEMORY): string {
   const { fns, bodies } = parseSections(info)
   const alias = new Map<string, string>()
   for (const s of info.sliders) if (s.variable) alias.set(`slider${s.index}`, s.variable.toLowerCase())
@@ -149,10 +155,10 @@ export function compileJsfx(info: JsfxInfo, memory = 1 << 20): string {
   const sliderCases = Array.from({ length: 64 }, (_, k) => `case ${k + 1}:return ${sliderVar(k + 1)};`).join('')
   const setAny = Array.from({ length: 64 }, (_, k) => `case ${k + 1}:${sliderVar(k + 1)}=v;break;`).join('')
   const setCases = info.sliders.map((s) => `case ${s.index}:${sliderVar(s.index)}=v;break;`).join('')
-  return `(function(){
-${runtime(memory, ctx.strings)}
-let ${[...globals].map((g) => `${g}=0`).join(',')};
-const getspl=(i)=>{i=Math.floor(i);return i==0?g_spl0:i==1?g_spl1:0};
+  // 大域の変数は V の要素にする（共有のメモリに置けるように。音の処理と画面で同じ値を見る）
+  const index = new Map([...globals].map((g, i) => [g, i]))
+  const toV = (code: string) => code.replace(/\bg_[a-z0-9_$]+/g, (m) => (index.has(m) ? `V[${index.get(m)}]` : m))
+  const rest = `const getspl=(i)=>{i=Math.floor(i);return i==0?g_spl0:i==1?g_spl1:0};
 const setspl=(i,v)=>{i=Math.floor(i);if(i==0)g_spl0=v;else if(i==1)g_spl1=v;return v};
 function setslider(i,v){switch(Math.floor(i)){${setAny}}return v}
 let GFX=new Proxy({},{get:()=>()=>0});
@@ -173,13 +179,19 @@ return{
   save(){SER.w=true;SER.buf=[];SER.pos=0;s_serialize();return Float64Array.from(SER.buf)},
   load(a){SER.w=false;SER.buf=Array.from(a);SER.pos=0;s_serialize();SER.w=true;SER.buf=[]},
   memory:M,
-};
+  // 共有のメモリ（音の処理の側が作り、画面の側に渡す）
+  shared:{M:M.buffer,V:V.buffer},
+};`
+  return `(function(shared){
+${runtime(memory, ctx.strings)}
+const NV=${index.size};const V=shared&&shared.V?new Float64Array(shared.V):new Float64Array(NV);
+${toV(rest)}
 })`
 }
 
 /** 実行時の部品（メモリ、真偽、余り、メモリの操作、@serialize の出し入れ、文字列と printf） */
 function runtime(memory: number, strings: string[]): string {
-  return `const N=${memory};const M=new Float64Array(N+1);const G=new Float64Array(65537);
+  return `const N=${memory};const M=shared&&shared.M?new Float64Array(shared.M):new Float64Array(N+1);const G=new Float64Array(65537);
 const ix=(i)=>{i=Math.floor(i+1e-5);return i>=0&&i<N?i:N};
 const gix=(i)=>{i=Math.floor(i+1e-5);return i>=0&&i<65536?i:65536};
 const T=(x)=>Math.abs(x)>1e-5;
@@ -221,7 +233,7 @@ export function preprocess(text: string): string {
     return `function b${k}(){OUT.length=0;${code}${result};return OUT.join('')}`
   })
   for (const g of ['g_spl0', 'g_spl1', 'g_srate']) ctx.globals.add(g)
-  const src = `(function(){${runtime(1 << 16, ctx.strings)}
+  const src = `(function(){const shared=null;${runtime(1 << 16, ctx.strings)}
 let ${[...ctx.globals].map((g) => `${g}=0`).join(',')};g_srate=48000;
 const getspl=()=>0,setspl=(i,v)=>v,getslider=()=>0,setslider=(i,v)=>v;
 ${ctx.code.join('\n')}

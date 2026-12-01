@@ -66,7 +66,8 @@ class JsfxProcessor extends AudioWorkletProcessor {
     this.paused = false
     this.failed = false
     try {
-      this.fx = make()
+      // 再生では、画面と共有するメモリと変数を使う（jsfxShared）
+      this.fx = make(o.processorOptions && o.processorOptions.jsfxShared)
       this.fx.env(sampleRate, 128)
       for (const [i, v] of ${JSON.stringify(defaults)}) this.fx.setSlider(i, v)
       this.fx.init()

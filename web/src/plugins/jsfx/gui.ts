@@ -1,8 +1,9 @@
 // JSFX の独自の画面（@gfx）を FX のダイアログに出す。画面用に処理をもう 1 つ動かし（@init と @slider）、@gfx を 1 秒に約 30 回描く。
-// スライダーは FX の項目と同期する（画面で変わったら onChange、FX の項目の値が変わったら画面の側に入れる）。音の処理の側の状態（メーターなど）はまだ届かない
+// スライダーは FX の項目と同期する（画面で変わったら onChange、FX の項目の値が変わったら画面の側に入れる）。再生している JSFX があれば、メモリと変数を共有して音の処理の状態（メーターなど）を描く
 import type { GuiHandle } from '../../../../plugin-sdk'
 import type { PluginPackage } from '../external'
 import { JsfxGfx, type GfxVars } from './gfx'
+import { jsfxShared } from './compile'
 
 /** 変換した処理（compile.ts）の、画面で使うところ */
 interface GfxFx {
@@ -36,7 +37,9 @@ export const jsfxHasGfx = (pkg: PluginPackage) => pkg.manifest.id.startsWith('js
 export function mountJsfxGui(pkg: PluginPackage, el: HTMLElement, values: Record<string, number>, onChange: (id: string, value: number) => void): GuiHandle | null {
   const body = bodyOf(pkg.processor)
   if (!body) return null
-  const fx = (new Function(`return ${body}`)() as () => GfxFx)()
+  // 再生している JSFX があれば、そのメモリと変数を共有して、音の処理の状態（メーターなど）を描く
+  const shared = jsfxShared.get(pkg.manifest.id)
+  const fx = (new Function(`return ${body}`)() as (s?: unknown) => GfxFx)(shared)
   if (!fx.hasGfx) return null
   // スライダー（つまみの id は s と番号）
   const sliders = pkg.manifest.params.map((p) => ({ id: p.id, index: Number(p.id.slice(1)) })).filter((s) => s.index > 0)
@@ -52,10 +55,15 @@ export function mountJsfxGui(pkg: PluginPackage, el: HTMLElement, values: Record
     }
     return changed
   }
-  fx.env(48000, 128)
-  apply(values)
-  fx.init()
-  fx.slider()
+  if (shared) {
+    // 共有しているときは、@init と @slider を動かさない（音の処理の状態を消さない）。今のスライダーの値から始める
+    for (const sl of sliders) last.set(sl.index, fx.sliderValue(sl.index))
+  } else {
+    fx.env(48000, 128)
+    apply(values)
+    fx.init()
+    fx.slider()
+  }
 
   const win = el.ownerDocument.defaultView ?? window
   const dpr = win.devicePixelRatio || 1
@@ -117,7 +125,7 @@ export function mountJsfxGui(pkg: PluginPackage, el: HTMLElement, values: Record
           moved = true
         }
       }
-      if (moved) fx.slider()
+      if (moved && !shared) fx.slider()
     } catch (e) {
       failed = true
       console.warn(`plugin ${pkg.manifest.id}: gfx`, e)
@@ -131,7 +139,8 @@ export function mountJsfxGui(pkg: PluginPackage, el: HTMLElement, values: Record
       canvas.style.height = `${h * s}px`
     },
     update: (v) => {
-      if (apply(v)) fx.slider()
+      // 共有しているときは、音の処理の側が値を受け取る
+      if (!shared && apply(v)) fx.slider()
     },
     dispose: () => {
       alive = false

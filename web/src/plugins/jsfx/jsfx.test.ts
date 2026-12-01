@@ -308,6 +308,24 @@ spl0 = spl0;
     expect(calls).toEqual(['2,4,6,8'])
   })
 
+  it('@gfx: 音の処理の側とメモリと変数を共有すると、@sample で作った値を @gfx で描ける', () => {
+    const info = parseJsfx('desc:Meter\n@sample\npeak = max(peak * 0.5, abs(spl0));\nbuf[3] = spl0;\n@gfx 100 100\ngfx_rect(0, 0, peak * 100, buf[3] * 10);\n')
+    const body = compileJsfx(info, 1 << 12)
+    type F = Fx & { gfx(): void; bindGfx(g: unknown): void; shared: { M: ArrayBuffer; V: ArrayBuffer } }
+    const nv = Number(/const NV=(\d+)/.exec(body)![1])
+    const shared = { M: new SharedArrayBuffer(((1 << 12) + 1) * 8), V: new SharedArrayBuffer(nv * 8) }
+    const make = new Function(`return ${body}`)() as (s?: unknown) => F
+    const audio = make(shared)
+    audio.env(48000, 1)
+    audio.init()
+    run(audio, [0.8])
+    const gui = make(shared)
+    const calls: string[] = []
+    gui.bindGfx({ rect: (...a: number[]) => calls.push(a.map((x) => Math.round(x)).join(',')) })
+    gui.gfx()
+    expect(calls).toEqual(['0,0,80,8'])
+  })
+
   it('変換できないときは jsfx のエラー', async () => {
     await expect(jsfxPackage('desc:Bad\n@sample\nspl0 = (1 + ;\n', 'bad.jsfx')).rejects.toMatchObject({ code: 'jsfx' })
   })

@@ -3,6 +3,7 @@ import { FxBase, SMOOTH } from '../../../plugin-sdk/FxBase'
 import { addLoadGuard, autoBypassEnabled, clearLoad, countProcessor, loadOf, reportLoad, setOverloaded } from './registry'
 import { mountVstGui } from './vst/gui'
 import { jsfxHasGfx, mountJsfxGui } from './jsfx/gui'
+import { JSFX_MEMORY, jsfxShared } from './jsfx/compile'
 import { createNativeVstNode, emulatedVst, NATIVE_DELAY, type NativeVstNode } from './vst/nativeRing'
 import { isNativeVst } from '../native'
 import { readySnapshot, vstSnapshot } from './vst/snapshot'
@@ -184,7 +185,7 @@ class WorkletFx extends FxBase {
       // offline: 書き出しや先に作る描画（OfflineAudioContext）か。VST はそのとき読み込みを少しずつにせず、最初に済ませる（途中が素通しにならないように）
       // snap: VST の読み込みの済んだ写し（できていれば。DLL を読み込み直さずに戻す）
       // waitSnap: 写しを待つ（VST3 は読み込みを少しずつ進められず、再生中に読み込むと音のスレッドを長く止めるため。待つ間は素通し）
-      processorOptions: { wasm: this.pkg.wasm, dll: this.pkg.dll, snap, waitSnap, sampleRate: this.ctx.sampleRate, state: this.state, offline: !realtime },
+      processorOptions: { wasm: this.pkg.wasm, dll: this.pkg.dll, snap, waitSnap, sampleRate: this.ctx.sampleRate, state: this.state, offline: !realtime, jsfxShared: realtime ? this.jsfxShare() : undefined },
     })
     if (waitSnap) void vstSnapshot(this.pkg).then((s) => node.port.postMessage({ __wevocalSnap: s }))
     this.node = node
@@ -277,8 +278,19 @@ class WorkletFx extends FxBase {
     }
   }
 
+  /** 再生の JSFX が画面と共有するメモリと変数（作って jsfxShared に覚える。共有のメモリを使えない環境や、JSFX でなければ undefined） */
+  private shared: { M: SharedArrayBuffer; V: SharedArrayBuffer } | undefined
+  private jsfxShare() {
+    const nv = /const NV=(\d+)/.exec(this.pkg.processor)?.[1]
+    if (!this.pkg.manifest.id.startsWith('jsfx.') || !nv || typeof SharedArrayBuffer === 'undefined') return undefined
+    this.shared = { M: new SharedArrayBuffer((JSFX_MEMORY + 1) * 8), V: new SharedArrayBuffer(Math.max(1, Number(nv)) * 8) }
+    jsfxShared.set(this.pkg.manifest.id, this.shared)
+    return this.shared
+  }
+
   dispose() {
     this.disposed = true
+    if (this.shared && jsfxShared.get(this.pkg.manifest.id) === this.shared) jsfxShared.delete(this.pkg.manifest.id)
     if (this.node && this.ctx instanceof AudioContext) countProcessor(-1)
     this.dropGuard?.()
     this.native?.dispose()
