@@ -1,5 +1,5 @@
 // JSFX のファイルを読み、つまみ（slider の行）と、各区切り（@init、@slider、@block、@sample、@serialize）を JS に変換した processor のソースを作る
-import { Parser, Gen, genFunction, globalName, type FnDef, type Node } from './eel'
+import { Parser, Gen, globalName, newContext, type FnDef, type Node } from './eel'
 
 export interface JsfxSlider {
   /** slider1 なら 1 */
@@ -116,16 +116,15 @@ export function compileJsfx(info: JsfxInfo, memory = 1 << 20): string {
   const { fns, bodies } = parseSections(info)
   const alias = new Map<string, string>()
   for (const s of info.sliders) if (s.variable) alias.set(`slider${s.index}`, s.variable.toLowerCase())
-  const globals = new Set<string>(['g_spl0', 'g_spl1', 'g_srate', 'g_samplesblock', 'g_num_ch', 'g_tempo', 'g_play_state', 'g_play_position', 'g_beat_position', 'g_pdc_delay'])
+  const ctx = newContext(fns, alias)
+  const globals = ctx.globals
+  for (const g of ['g_spl0', 'g_spl1', 'g_srate', 'g_samplesblock', 'g_num_ch', 'g_tempo', 'g_play_state', 'g_play_position', 'g_beat_position', 'g_pdc_delay']) globals.add(g)
   const sliderVar = (i: number) => globalName(alias.get(`slider${i}`) ?? `slider${i}`)
   for (let i = 1; i <= 64; i++) globals.add(sliderVar(i))
-  const functions = [...fns.values()].map((f) => genFunction(f, fns, alias, globals))
   const section = (name: string) => {
     const body = bodies[name]
     if (!body) return `function s_${name}(){}`
-    const g = new Gen(fns, alias)
-    const { code, result } = g.body(body)
-    for (const x of g.globals) globals.add(x)
+    const { code, result } = new Gen(ctx).body(body)
     return `function s_${name}(){${code}${result};}`
   }
   const sections = ['init', 'slider', 'block', 'sample', 'serialize'].map(section)
@@ -150,7 +149,7 @@ const getspl=(i)=>{i=Math.floor(i);return i==0?g_spl0:i==1?g_spl1:0};
 const setspl=(i,v)=>{i=Math.floor(i);if(i==0)g_spl0=v;else if(i==1)g_spl1=v;return v};
 function setslider(i,v){switch(Math.floor(i)){${setAny}}return v}
 function getslider(i){switch(Math.floor(i)){${sliderCases}}return 0}
-${functions.join('\n')}
+${ctx.code.join('\n')}
 ${sections.join('\n')}
 return{
   init:s_init,slider:s_slider,block:s_block,serialize:s_serialize,

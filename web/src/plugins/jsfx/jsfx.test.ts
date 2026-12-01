@@ -211,6 +211,45 @@ spl0 = x + slider2;
     expect(R[0]).toBe(1)
   })
 
+  it('名前空間（obj.f()、this.、instance、* の引数）と static', () => {
+    const fx = load(`desc:Namespaces
+@init
+function counter() instance(n) ( n += 1; );
+function tick() static(c) ( c += 1; );
+function step_child() ( this.v += 10; );
+function step_parent() ( this.v += 1; this.kid.step_child(); );
+function fill(buf*) ( buf.size = 3; buf.size; );
+a.counter(); a.counter(); b.counter();
+tick(); tick(); tick();
+p.step_parent();
+filled = fill(mybuf);
+@sample
+spl0 = a.n * 100 + b.n * 10 + tick() ;
+spl1 = p.v + p.kid.v + mybuf.size * 1000;
+`)
+    const [L, R] = run(fx, [0])
+    expect(L[0]).toBe(200 + 10 + 4)
+    expect(R[0]).toBe(1 + 10 + 3000)
+  })
+
+  it('同じ名前で引数の数が違う関数、三項への代入、単項のあとの代入、長い数', () => {
+    const fx = load(`desc:More
+@init
+function f(a) ( f(a, 10); );
+function f(a b) ( a + b; );
+lo = 5; hi = 5;
+(1 < 0 ? lo : hi) -= 2;
+z = -w = 3;
+big = 0.000000000000000000000000000000000000000000000000000000000000000000000001;
+@sample
+spl0 = f(1) * 1000 + lo * 100 + hi * 10 + w;
+spl1 = z + (big > 0);
+`)
+    const [L, R] = run(fx, [0])
+    expect(L[0]).toBe(11000 + 500 + 30 + 3)
+    expect(R[0]).toBe(-3 + 1)
+  })
+
   it('前処理（<? ?>）は分かるエラーにする', () => {
     expect(() => parseJsfx('desc:Pre\n@init\nn = <? printf("%d", 2) ?>;\n')).toThrow(/<\? \?>/)
   })

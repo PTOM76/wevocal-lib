@@ -14,28 +14,51 @@ export type Node =
   | { t: 'tern'; c: Node; a: Node; b: Node | null }
   | { t: 'asg'; op: string; target: Node; v: Node }
   | { t: 'seq'; list: Node[] }
+  /** 書き出しの中だけで使う、そのままの JS の式 */
+  | { t: 'raw'; e: string }
 
 export interface FnDef {
   name: string
   params: string[]
+  /** * の付いた引数（名前空間を渡す） */
+  stars: Set<string>
   locals: string[]
+  /** 呼び出しをまたいで値を保つ変数 */
+  statics: string[]
+  /** 名前空間の変数（obj.f() で呼ぶと obj.x になる） */
+  instance: string[]
   body: Node
 }
 
 // ---- 字句 ----
 
-type Tok = { k: 'num'; v: number } | { k: 'id'; v: string } | { k: 'op'; v: string } | { k: 'eof' }
+type Tok = ({ k: 'num'; v: number } | { k: 'id'; v: string } | { k: 'op'; v: string } | { k: 'eof' }) & { line?: number }
 
 const OPS = ['===', '!==', '==', '!=', '<=', '>=', '<<', '>>', '&&', '||', '+=', '-=', '*=', '/=', '%=', '^=', '|=', '&=', '~=', '+', '-', '*', '/', '%', '^', '|', '&', '~', '<', '>', '=', '!', '?', ':', ';', ',', '(', ')', '[', ']']
 const CONSTS: Record<string, number> = { $pi: Math.PI, $e: Math.E, $phi: 1.618033988749895 }
 
+/** 数（0x の 16 進、小数、指数）。長い桁も切らずに読む */
+const NUM = /0x[0-9a-fA-F]+|(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?/y
+
 export function tokenize(src: string): Tok[] {
   const out: Tok[] = []
   let i = 0
+  let line = 1
+  // 字句に行の番号を付ける（エラーの文に出す）
+  const push = out.push.bind(out)
+  out.push = (...t: Tok[]) => push(...t.map((x) => ({ ...x, line })))
   while (i < src.length) {
     const c = src[i]
+    if (c === '\n') line++
     if (/\s/.test(c)) {
       i++
+      continue
+    }
+    if (src.startsWith('/*', i)) {
+      const end = src.indexOf('*/', i + 2)
+      const stop = end < 0 ? src.length : end + 2
+      for (let k = i; k < stop; k++) if (src[k] === '\n') line++
+      i = stop
       continue
     }
     if (src.startsWith('//', i)) {
@@ -48,7 +71,8 @@ export function tokenize(src: string): Tok[] {
       continue
     }
     // 数（0x の 16 進、小数、指数）
-    const num = /^(0x[0-9a-fA-F]+|(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?)/.exec(src.slice(i, i + 64))
+    NUM.lastIndex = i
+    const num = NUM.exec(src)
     if (num && /[\d.]/.test(c)) {
       out.push({ k: 'num', v: Number(num[0]) })
       i += num[0].length
@@ -99,7 +123,7 @@ export function tokenize(src: string): Tok[] {
       continue
     }
     const op = OPS.find((o) => src.startsWith(o, i))
-    if (!op) throw new Error(`EEL2: unexpected '${c}'`)
+    if (!op) throw new Error(`EEL2: unexpected '${c}' (line ${line})`)
     out.push({ k: 'op', v: op })
     i += op.length
   }
@@ -113,11 +137,13 @@ export function tokenize(src: string): Tok[] {
 const BIN: Record<string, number> = { '||': 1, '&&': 2, '|': 3, '~': 4, '&': 5, '==': 6, '!=': 6, '===': 6, '!==': 6, '<': 7, '>': 7, '<=': 7, '>=': 7, '<<': 8, '>>': 8, '+': 9, '-': 9, '*': 10, '/': 10, '%': 10, '^': 11 }
 const ASSIGN = new Set(['=', '+=', '-=', '*=', '/=', '%=', '^=', '|=', '&=', '~='])
 /** 代入できるもの（変数、メモリ、spl(n)、slider(n)） */
-const isTarget = (n: Node) => n.t === 'var' || n.t === 'mem' || n.t === 'gmem' || (n.t === 'call' && /^(spl|slider)$/i.test(n.n))
+const isTarget = (n: Node): boolean => n.t === 'var' || n.t === 'mem' || n.t === 'gmem' || (n.t === 'call' && /^(spl|slider)$/i.test(n.n)) || (n.t === 'tern' && isTarget(n.a) && !!n.b && isTarget(n.b))
 
 export class Parser {
   private p = 0
   readonly fns = new Map<string, FnDef>()
+  /** 元の行（エラーの文に出す） */
+  private lines: string[] = []
   private readonly toks: Tok[]
   constructor(toks: Tok[]) {
     this.toks = toks
@@ -125,9 +151,10 @@ export class Parser {
 
   static parse(src: string, fns?: Map<string, FnDef>): { body: Node; fns: Map<string, FnDef> } {
     const ps = new Parser(tokenize(src))
+    ps.lines = src.split('\n')
     if (fns) for (const [k, v] of fns) ps.fns.set(k, v)
     const body = ps.seq([])
-    if (ps.peek().k !== 'eof') throw new Error(`EEL2: unexpected '${ps.text(ps.peek())}'`)
+    if (ps.peek().k !== 'eof') throw this.err(`EEL2: unexpected '${ps.text(ps.peek())}'`)
     return { body, fns: ps.fns }
   }
 
@@ -137,12 +164,18 @@ export class Parser {
   private text(t: Tok) {
     return t.k === 'eof' ? 'end' : String(t.v)
   }
+  /** エラー（今の字句の行の番号を付ける） */
+  private err(msg: string) {
+    const line = this.peek().line
+    const text = line ? this.lines[line - 1]?.trim().slice(0, 80) : ''
+    return new Error(line ? `${msg} (line ${line}: ${text})` : msg)
+  }
   private isOp(v: string, o = 0) {
     const t = this.peek(o)
     return t.k === 'op' && t.v === v
   }
   private eat(v: string) {
-    if (!this.isOp(v)) throw new Error(`EEL2: expected '${v}' but got '${this.text(this.peek())}'`)
+    if (!this.isOp(v)) throw this.err(`EEL2: expected '${v}' but got '${this.text(this.peek())}'`)
     this.p++
   }
 
@@ -164,7 +197,7 @@ export class Parser {
       if (this.isOp(';')) this.p++
       else {
         const n = this.peek()
-        if (!(n.k === 'eof' || (n.k === 'op' && stops.includes(n.v)))) throw new Error(`EEL2: expected ';' but got '${this.text(n)}'`)
+        if (!(n.k === 'eof' || (n.k === 'op' && stops.includes(n.v)))) throw this.err(`EEL2: expected ';' but got '${this.text(n)}'`)
       }
     }
     return list.length === 1 ? list[0] : { t: 'seq', list }
@@ -174,37 +207,51 @@ export class Parser {
   private fn() {
     this.p++
     const name = this.id()
-    const params = this.names()
+    const { list: params, stars } = this.names()
     const locals: string[] = []
+    const statics: string[] = []
+    const instance: string[] = []
     while (this.peek().k === 'id') {
       const mod = this.id().toLowerCase()
-      const list = this.names()
-      if (mod === 'local' || mod === 'static') locals.push(...list)
+      const { list } = this.names()
+      if (mod === 'local') locals.push(...list)
+      else if (mod === 'static') statics.push(...list)
+      else if (mod === 'instance') instance.push(...list)
     }
     this.eat('(')
     const body = this.seq([')'])
     this.eat(')')
-    this.fns.set(name.toLowerCase(), { name, params, locals, body })
+    // 同じ名前でも引数の数が違えば別の関数（名前/数で覚え、名前だけでも最後のものを引ける）
+    const def = { name, params, stars, locals, statics, instance, body }
+    this.fns.set(`${name.toLowerCase()}/${params.length}`, def)
+    this.fns.set(name.toLowerCase(), def)
   }
   private id(): string {
     const t = this.peek()
-    if (t.k !== 'id') throw new Error(`EEL2: expected a name but got '${this.text(t)}'`)
+    if (t.k !== 'id') throw this.err(`EEL2: expected a name but got '${this.text(t)}'`)
     this.p++
     return t.v
   }
   /** (a b c) か (a, b, c) */
-  private names(): string[] {
+  private names(): { list: string[]; stars: Set<string> } {
     this.eat('(')
-    const out: string[] = []
+    const list: string[] = []
+    const stars = new Set<string>()
     while (!this.isOp(')')) {
       if (this.isOp(',')) {
         this.p++
         continue
       }
-      out.push(this.id())
+      // 名前のあとの * は、名前空間を渡す引数の印
+      if (this.isOp('*')) {
+        this.p++
+        if (list.length) stars.add(list[list.length - 1].toLowerCase())
+        continue
+      }
+      list.push(this.id())
     }
     this.eat(')')
-    return out
+    return { list, stars }
   }
 
   private assign(): Node {
@@ -253,7 +300,14 @@ export class Parser {
     if (this.isOp('-') || this.isOp('+') || this.isOp('!')) {
       const op = (this.peek() as { v: string }).v
       this.p++
-      return { t: 'un', op, a: this.unary() }
+      let a = this.unary()
+      // -x = 1 は -(x = 1)
+      const nt = this.peek()
+      if (nt.k === 'op' && ASSIGN.has(nt.v) && isTarget(a)) {
+        this.p++
+        a = { t: 'asg', op: nt.v, target: a, v: this.assign() }
+      }
+      return { t: 'un', op, a }
     }
     return this.postfix()
   }
@@ -301,7 +355,7 @@ export class Parser {
       }
       return { t: 'call', n: t.v, args }
     }
-    throw new Error(`EEL2: unexpected '${this.text(t)}'`)
+    throw this.err(`EEL2: unexpected '${this.text(t)}'`)
   }
 }
 
@@ -347,20 +401,41 @@ const BUILTIN: Record<string, (a: string[]) => string> = {
 /** 変数の名前を JS で使える形にする */
 const safe = (n: string) => n.toLowerCase().replace(/[^a-z0-9_]/g, (c) => `$${c.charCodeAt(0).toString(16)}`)
 
-export class Gen {
+/** 書き出し全体で共有するもの */
+export interface GenContext {
+  fns: Map<string, FnDef>
+  /** スライダーの変数（slider1 → その名前）。名前で書いたスライダーは、その変数と同じものにする */
+  alias: Map<string, string>
   /** 使った大域変数（JS の名前） */
-  readonly globals = new Set<string>()
+  globals: Set<string>
+  /** 書き出した関数（関数、名前空間、* の引数の組 → JS の名前） */
+  specs: Map<string, string>
+  /** 書き出した関数のソース */
+  code: string[]
+}
+
+export const newContext = (fns: Map<string, FnDef>, alias: Map<string, string>): GenContext => ({ fns, alias, globals: new Set(), specs: new Map(), code: [] })
+
+/** 関数の中（名前空間、引数と local、static、instance、* の引数の名前空間） */
+interface Frame {
+  ns: string
+  locals: Map<string, string>
+  statics: Map<string, string>
+  instance: Set<string>
+  bind: Map<string, string>
+}
+
+export class Gen {
   private temps = 0
   private tempNames: string[] = []
-  private readonly fns: Map<string, FnDef>
-  /** スライダーの変数（slider1 → その名前）。名前で書いたスライダーは、その変数と同じものにする */
-  private readonly alias: Map<string, string>
-  /** 関数の中の引数と local（EEL2 の名前 → JS の名前） */
-  private readonly scope: Map<string, string>
-  constructor(fns: Map<string, FnDef>, alias: Map<string, string>, scope: Map<string, string> = new Map()) {
-    this.fns = fns
-    this.alias = alias
-    this.scope = scope
+  private readonly ctx: GenContext
+  private readonly frame: Frame | null
+  constructor(ctx: GenContext, frame: Frame | null = null) {
+    this.ctx = ctx
+    this.frame = frame
+  }
+  private get fns() {
+    return this.ctx.fns
   }
 
   /** 文の並びと値の式。宣言する一時変数も返す */
@@ -377,13 +452,53 @@ export class Gen {
   }
 
   private varName(raw: string): string {
-    const lower = raw.toLowerCase().replace(/^this\./, '')
-    const local = this.scope.get(lower)
+    const lower = raw.toLowerCase()
+    const f = this.frame
+    const local = f?.locals.get(lower)
     if (local) return local
-    const name = this.alias.get(lower) ?? lower
+    const st = f?.statics.get(lower)
+    return this.global(st ?? this.resolve(lower))
+  }
+
+  /** 大域の変数（EEL2 の名前 → JS の名前） */
+  private global(name: string): string {
     const js = `g_${safe(name)}`
-    this.globals.add(js)
+    this.ctx.globals.add(js)
     return js
+  }
+
+  /** 名前空間を当てはめた EEL2 の名前（this.x、* の引数、instance） */
+  private resolve(lower: string): string {
+    const f = this.frame
+    const ns = f?.ns ?? ''
+    const join = (a: string, b: string) => (a && b ? `${a}.${b}` : a || b)
+    if (lower === 'this') return ns
+    if (lower.startsWith('this.')) return join(ns, lower.slice(5))
+    const dot = lower.indexOf('.')
+    const head = dot < 0 ? lower : lower.slice(0, dot)
+    const bound = f?.bind.get(head)
+    if (bound !== undefined) return join(bound, dot < 0 ? '' : lower.slice(dot + 1))
+    // instance の名前は、頭の部分が一致すれば今の名前空間の中（instance(filter) なら filter.x も）
+    if (ns && (f?.instance.has(lower) || f?.instance.has(head))) return join(ns, lower)
+    return this.ctx.alias.get(lower) ?? lower
+  }
+
+  /** 関数を、名前空間と * の引数の名前空間ごとに書き出す（同じ組は使い回す） */
+  private spec(fn: FnDef, ns: string, bind: Map<string, string>): string {
+    const key = `${fn.name.toLowerCase()}/${fn.params.length}|${ns}|${[...bind].map(([k, v]) => `${k}=${v}`).join(',')}`
+    const have = this.ctx.specs.get(key)
+    if (have) return have
+    const name = `f_${safe(fn.name)}_${this.ctx.specs.size}`
+    this.ctx.specs.set(key, name)
+    const locals = new Map<string, string>()
+    for (const p of [...fn.params.filter((p) => !fn.stars.has(p.toLowerCase())), ...fn.locals]) locals.set(p.toLowerCase(), `l_${safe(p)}`)
+    const statics = new Map(fn.statics.map((x) => [x.toLowerCase(), `${fn.name.toLowerCase()}.static.${x.toLowerCase()}`]))
+    const g = new Gen(this.ctx, { ns, locals, statics, instance: new Set(fn.instance.map((x) => x.toLowerCase())), bind })
+    const { code, result } = g.body(fn.body)
+    const params = fn.params.filter((p) => !fn.stars.has(p.toLowerCase())).map((p) => `l_${safe(p)}`)
+    const decl = [...new Set(fn.locals.map((l) => `l_${safe(l)}`))].filter((l) => !params.includes(l)).map((l) => `${l}=0`)
+    this.ctx.code.push(`function ${name}(${params.join(',')}){${decl.length ? `let ${decl.join(',')};` : ''}${code}return ${result};}`)
+    return name
   }
 
   /** 値を一時変数に入れる（後ろの文で値が変わるのを防ぐ） */
@@ -411,6 +526,8 @@ export class Gen {
     switch (n.t) {
       case 'num':
         return { s: '', e: Number.isFinite(n.v) ? String(n.v) : '0' }
+      case 'raw':
+        return { s: '', e: n.e }
       case 'var':
         return { s: '', e: this.varName(n.n) }
       case 'mem': {
@@ -499,6 +616,15 @@ export class Gen {
   }
 
   private assign(op: string, target: Node, value: Node): Code {
+    // (c ? a : b) = v は、条件で選んだ方に入れる（値は一度だけ計算する）
+    if (target.t === 'tern' && target.b) {
+      const v = this.keep(this.gen(value))
+      const c = this.gen(target.c)
+      const a = this.assign(op, target.a, { t: 'raw', e: v.e })
+      const b = this.assign(op, target.b, { t: 'raw', e: v.e })
+      const r = this.temp()
+      return { s: `${v.s}${c.s}if(T(${c.e})){${a.s}${r}=${a.e};}else{${b.s}${r}=${b.e};}`, e: r }
+    }
     const val = this.gen(value)
     const apply = (cur: string, v: string) =>
       ({
@@ -569,26 +695,28 @@ export class Gen {
       return { s, e: `fmem(${e[0] ?? 0},${e[1] ?? 0})` }
     }
     if (name === 'file_avail') return { s: '', e: '(SER.w?-1:SER.buf.length-SER.pos)' }
-    const fn = this.fns.get(name.replace(/^.*\./, ''))
+    const dot = name.lastIndexOf('.')
+    const base = dot < 0 ? name : name.slice(dot + 1)
+    const fn = this.fns.get(`${base}/${args.length}`) ?? this.fns.get(base)
+    if (fn) {
+      // obj.f() は obj の名前空間で、this.f() は今の名前空間で呼ぶ。* の引数は、渡した変数の名前を名前空間にする
+      const ns = dot < 0 ? '' : this.resolve(name.slice(0, dot))
+      const bind = new Map<string, string>()
+      const values: Node[] = []
+      fn.params.forEach((p, i) => {
+        const a = args[i]
+        if (fn.stars.has(p.toLowerCase())) bind.set(p.toLowerCase(), a?.t === 'var' ? this.resolve(a.n.toLowerCase()) : '')
+        else values.push(a ?? { t: 'num', v: 0 })
+      })
+      const { s, e } = this.all(values)
+      return { s, e: `${this.spec(fn, ns, bind)}(${e.join(',')})` }
+    }
     const { s, e } = this.all(args)
-    if (fn) return { s, e: `f_${safe(fn.name)}(${fn.params.map((_, i) => e[i] ?? '0').join(',')})` }
     const b = BUILTIN[name]
     if (b) return { s, e: b(e) }
     // 対応しない関数（文字列や画面のもの）は 0。引数の式は実行する
     return { s: s + e.map((x) => `${x};`).join(''), e: '0' }
   }
-}
-
-/** ユーザーの関数を JS の関数にする（引数と local は関数の中の変数） */
-export function genFunction(fn: FnDef, fns: Map<string, FnDef>, alias: Map<string, string>, globals: Set<string>): string {
-  const scope = new Map<string, string>()
-  for (const p of [...fn.params, ...fn.locals]) scope.set(p.toLowerCase(), `l_${safe(p)}`)
-  const g = new Gen(fns, alias, scope)
-  const { code, result } = g.body(fn.body)
-  for (const x of g.globals) globals.add(x)
-  const params = fn.params.map((p) => `l_${safe(p)}`)
-  const locals = fn.locals.filter((l) => !fn.params.some((p) => p.toLowerCase() === l.toLowerCase())).map((l) => `l_${safe(l)}=0`)
-  return `function f_${safe(fn.name)}(${params.join(',')}){${locals.length ? `let ${locals.join(',')};` : ''}${code}return ${result};}`
 }
 
 export const globalName = (n: string) => `g_${safe(n)}`
