@@ -1,9 +1,28 @@
 //! このパソコンの VST を探す（決まったフォルダーの VST2 の DLL と VST3）。VST2 は VSTPluginMain か main を書き出している DLL だけを拾う
 use std::path::{Path, PathBuf};
 
-/// 探すフォルダー（64 ビットと 32 ビットの Program Files、VST2 と VST3 の決まった場所）
+/// macOS と Linux で、中身の代わりに送る場所の印（バンドルはフォルダーなので、中身を 1 つのバイト列にできない。WEVOCAL_PATH:場所）
+pub const PATH_MARK: &[u8] = b"WEVOCAL_PATH:";
+
+/// 探すフォルダー（Windows は 64 ビットと 32 ビットの Program Files の VST2 と VST3 の決まった場所。macOS と Linux はそれぞれの決まった場所）
 fn roots() -> Vec<PathBuf> {
     let mut out = Vec::new();
+    let home = std::env::var("HOME").ok().map(PathBuf::from);
+    if cfg!(target_os = "macos") {
+        for base in [Some(PathBuf::from("/")), home.clone()].into_iter().flatten() {
+            out.push(base.join("Library/Audio/Plug-Ins/VST3"));
+            out.push(base.join("Library/Audio/Plug-Ins/VST"));
+        }
+    } else if cfg!(unix) {
+        for d in [".vst3", ".vst"] {
+            if let Some(h) = &home {
+                out.push(h.join(d));
+            }
+        }
+        for d in ["/usr/lib/vst3", "/usr/local/lib/vst3", "/usr/lib/vst", "/usr/local/lib/vst"] {
+            out.push(PathBuf::from(d));
+        }
+    }
     for pf in [std::env::var("ProgramFiles").ok(), std::env::var("ProgramFiles(x86)").ok()].into_iter().flatten() {
         let pf = PathBuf::from(pf);
         for sub in ["VSTPlugins", "Steinberg\\VSTPlugins", "Common Files\\VST2", "Common Files\\Steinberg\\VST2", "Common Files\\VST3"] {
@@ -52,8 +71,11 @@ fn walk(dir: &Path, depth: u32, out: &mut Vec<Found>) {
         let name = e.file_name().to_string_lossy().to_string();
         let lower = name.to_lowercase();
         if p.is_dir() {
-            // VST3 の束（X.vst3/Contents/x86_64-win/X.vst3）は中の DLL を拾う
-            if lower.ends_with(".vst3") {
+            // macOS と Linux は、バンドル（X.vst3、macOS の X.vst）をフォルダーのまま 1 つのプラグインにする
+            if !cfg!(windows) && (lower.ends_with(".vst3") || (cfg!(target_os = "macos") && lower.ends_with(".vst"))) {
+                push(&p, &name, lower.ends_with(".vst3"), out);
+            } else if lower.ends_with(".vst3") {
+                // VST3 の束（X.vst3/Contents/x86_64-win/X.vst3）は中の DLL を拾う
                 for arch in ["x86_64-win", "x86-win"] {
                     let inner = p.join("Contents").join(arch).join(&name);
                     if inner.is_file() {
@@ -66,17 +88,22 @@ fn walk(dir: &Path, depth: u32, out: &mut Vec<Found>) {
             }
         } else if lower.ends_with(".vst3") {
             push(&p, &name, true, out);
-        } else if lower.ends_with(".dll") && exports_vst2(&p) {
+        } else if (lower.ends_with(".dll") || (!cfg!(windows) && lower.ends_with(".so"))) && exports_vst2(&p) {
             push(&p, &name, false, out);
         }
     }
 }
 
 fn push(p: &Path, name: &str, vst3: bool, out: &mut Vec<Found>) {
-    let bits = match crate::vst32::machine(&crate::vst32::file_head(p)) {
-        Some(0x14c) => 32,
-        Some(0x8664) => 64,
-        _ => return,
+    // Windows は PE の見出しで 32 ビットか 64 ビットかを見る。macOS と Linux はアプリと同じもの（64 ビット）とみなす
+    let bits = if !cfg!(windows) {
+        64
+    } else {
+        match crate::vst32::machine(&crate::vst32::file_head(p)) {
+            Some(0x14c) => 32,
+            Some(0x8664) => 64,
+            _ => return,
+        }
     };
     out.push(Found { path: p.to_string_lossy().to_string(), name: name.to_string(), vst3, bits });
 }
@@ -91,12 +118,18 @@ fn exports_vst2(p: &Path) -> bool {
 pub fn read_plugin(path: &str) -> Option<Vec<u8>> {
     let p = PathBuf::from(path);
     let lower = path.to_lowercase();
-    if !(lower.ends_with(".dll") || lower.ends_with(".vst3")) {
+    if !(lower.ends_with(".dll") || lower.ends_with(".vst3") || lower.ends_with(".so") || lower.ends_with(".vst")) {
         return None;
     }
     let canon = std::fs::canonicalize(&p).ok()?;
     if !roots().iter().filter_map(|r| std::fs::canonicalize(r).ok()).any(|r| canon.starts_with(r)) {
         return None;
+    }
+    // バンドル（フォルダー）は、中身の代わりに場所の印を返す（読み込むときにネイティブ側がその場所から開く）
+    if canon.is_dir() {
+        let mut v = PATH_MARK.to_vec();
+        v.extend_from_slice(canon.to_string_lossy().as_bytes());
+        return Some(v);
     }
     std::fs::read(canon).ok()
 }

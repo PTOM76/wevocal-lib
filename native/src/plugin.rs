@@ -27,9 +27,28 @@ pub trait Plugin: Send {
     fn take_changes(&mut self) -> Vec<(i32, f32)>;
 }
 
-/// DLL を開く（VST2 の VSTPluginMain か、VST3 の GetPluginFactory）
+/// プラグインの本体（読み込むファイル）。バンドル（X.vst3、macOS の X.vst のフォルダー）なら、中の OS ごとの場所（Windows は Contents/x86_64-win/X.vst3、
+/// macOS は Contents/MacOS/X、Linux は Contents/x86_64-linux/X.so）。ファイルならそのまま
+pub fn binary_of(path: &std::path::Path) -> std::path::PathBuf {
+    if !path.is_dir() {
+        return path.to_path_buf();
+    }
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let stem = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let contents = path.join("Contents");
+    let cands = if cfg!(windows) {
+        vec![contents.join("x86_64-win").join(&name)]
+    } else if cfg!(target_os = "macos") {
+        vec![contents.join("MacOS").join(&stem)]
+    } else {
+        vec![contents.join(format!("{}-linux", std::env::consts::ARCH)).join(format!("{stem}.so"))]
+    };
+    cands.into_iter().find(|p| p.is_file()).unwrap_or_else(|| path.to_path_buf())
+}
+
+/// DLL を開く（VST2 の VSTPluginMain か、VST3 の GetPluginFactory）。path はファイルかバンドル
 pub fn open(path: &std::path::Path, sample_rate: f32, block: usize) -> Result<Box<dyn Plugin>, String> {
-    match crate::vst2::Vst2::open(path, sample_rate, block) {
+    match crate::vst2::Vst2::open(&binary_of(path), sample_rate, block) {
         Ok(p) => Ok(Box::new(p)),
         Err(e2) => crate::vst3::Vst3::open(path, sample_rate, block).map(|p| Box::new(p) as Box<dyn Plugin>).map_err(|e3| format!("{e2} / {e3}")),
     }

@@ -110,7 +110,8 @@ impl Vst2 {
     pub fn open(path: &Path, sample_rate: f32, block: usize) -> Result<Vst2, String> {
         unsafe {
             let lib = libloading::Library::new(path).map_err(dll_error)?;
-            let main: libloading::Symbol<PluginMain> = lib.get(b"VSTPluginMain\0").or_else(|_| lib.get(b"main\0")).map_err(|_| "VSTPluginMain が無い".to_string())?;
+            // macOS の古い VST2 は main_macho
+            let main: libloading::Symbol<PluginMain> = lib.get(b"VSTPluginMain\0").or_else(|_| lib.get(b"main\0")).or_else(|_| lib.get(b"main_macho\0")).map_err(|_| "VSTPluginMain が無い".to_string())?;
             let effect = main(host_callback);
             if effect.is_null() || (*effect).magic != MAGIC {
                 return Err("VST2 のプラグインではない".into());

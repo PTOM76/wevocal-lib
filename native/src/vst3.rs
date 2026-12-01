@@ -293,10 +293,30 @@ unsafe impl Send for Vst3 {}
 impl Vst3 {
     pub fn open(path: &Path, sample_rate: f32, block: usize) -> Result<Vst3, String> {
         unsafe {
-            let lib = libloading::Library::new(path).map_err(|e| format!("VST3: {e}"))?;
-            if let Ok(init) = lib.get::<unsafe extern "system" fn() -> bool>(b"InitDll\0") {
-                init();
-            }
+            // 本体を読み込み、OS ごとの最初の関数を呼ぶ（Windows は InitDll、macOS は bundleEntry に CFBundle、Linux は ModuleEntry に読み込んだハンドル）
+            let bin = crate::plugin::binary_of(path);
+            #[cfg(windows)]
+            let lib = {
+                let lib = libloading::Library::new(&bin).map_err(|e| format!("VST3: {e}"))?;
+                if let Ok(init) = lib.get::<unsafe extern "system" fn() -> bool>(b"InitDll\0") {
+                    init();
+                }
+                lib
+            };
+            #[cfg(unix)]
+            let lib = {
+                let raw = libloading::os::unix::Library::new(&bin).map_err(|e| format!("VST3: {e}"))?.into_raw();
+                let lib = libloading::Library::from(libloading::os::unix::Library::from_raw(raw));
+                #[cfg(target_os = "macos")]
+                if let Ok(entry) = lib.get::<unsafe extern "C" fn(*mut c_void) -> bool>(b"bundleEntry\0") {
+                    entry(mac::bundle(path));
+                }
+                #[cfg(not(target_os = "macos"))]
+                if let Ok(entry) = lib.get::<unsafe extern "C" fn(*mut c_void) -> bool>(b"ModuleEntry\0") {
+                    entry(raw);
+                }
+                lib
+            };
             let get: libloading::Symbol<unsafe extern "system" fn() -> *mut c_void> = lib.get(b"GetPluginFactory\0").map_err(|_| "GetPluginFactory が無い".to_string())?;
             let factory = get();
             if factory.is_null() {
@@ -564,6 +584,29 @@ impl Drop for Vst3 {
             call!(self.component, 4, fn() -> TResult,);
             release(self.processor);
             release(self.component);
+        }
+    }
+}
+
+/// macOS の CFBundle（VST3 の bundleEntry に渡す。プラグインが自分の中のファイルを探すのに使う）
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::ffi::c_void;
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFURLCreateFromFileSystemRepresentation(alloc: *const c_void, buf: *const u8, len: isize, is_dir: u8) -> *const c_void;
+        fn CFBundleCreate(alloc: *const c_void, url: *const c_void) -> *mut c_void;
+    }
+    /// バンドルのフォルダーの CFBundle（プラグインを閉じるまで使うので解放しない）
+    pub fn bundle(path: &std::path::Path) -> *mut c_void {
+        use std::os::unix::ffi::OsStrExt;
+        let bytes = path.as_os_str().as_bytes();
+        unsafe {
+            let url = CFURLCreateFromFileSystemRepresentation(std::ptr::null(), bytes.as_ptr(), bytes.len() as isize, 1);
+            if url.is_null() {
+                return std::ptr::null_mut();
+            }
+            CFBundleCreate(std::ptr::null(), url)
         }
     }
 }

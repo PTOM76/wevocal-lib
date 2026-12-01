@@ -343,8 +343,10 @@ impl Host {
     fn open(&self, q: &HashMap<String, String>, body: &[u8]) -> Result<Vec<u8>, (StatusCode, String)> {
         let sr: f32 = q.get("sr").and_then(|s| s.parse().ok()).unwrap_or(48000.0);
         let block: usize = q.get("block").and_then(|s| s.parse().ok()).unwrap_or(1024);
-        let path = match q.get("path") {
-            Some(p) => PathBuf::from(p),
+        // 本文が場所の印（WEVOCAL_PATH:場所）なら、その場所から読む（macOS と Linux の VST3 はフォルダーなので、中身を送れない）
+        let marked = body.strip_prefix(crate::scan::PATH_MARK).map(|p| PathBuf::from(String::from_utf8_lossy(p).to_string()));
+        let path = match q.get("path").map(PathBuf::from).or(marked) {
+            Some(p) => p,
             None => {
                 // 中身ごとのフォルダーに、元の名前で書く（同じ DLL は 1 回だけ。名前で自分の場所を探すプラグインのため）
                 let name = q.get("name").cloned().unwrap_or_else(|| "plugin.dll".into());

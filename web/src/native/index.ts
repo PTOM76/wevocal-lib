@@ -5,8 +5,11 @@ export const NATIVE_BASE = 'http://wevocal.localhost'
 /** ネイティブ版の画面か（Tauri が置く印。Worker の中では分からないので、画面側で調べて Worker に渡す） */
 export const isNative = (): boolean => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
-/** ネイティブ側で VST を動かせるか（Windows のネイティブ版だけ。ほかの OS はエミュレーターで動かす） */
-export const isNativeVst = (): boolean => isNative() && typeof navigator !== 'undefined' && /Windows/.test(navigator.userAgent)
+/** ネイティブ側で VST を動かせるか（ネイティブ版。Windows、macOS、Linux） */
+export const isNativeVst = (): boolean => isNative()
+
+/** ネイティブ側で VST の画面（プラグイン自身の画面）を出せるか（今は Windows だけ。ほかの OS はつまみの自動の画面） */
+export const isNativeVstGui = (): boolean => isNative() && typeof navigator !== 'undefined' && /Windows/.test(navigator.userAgent)
 
 /** 音の処理を呼ぶ窓口（127.0.0.1。独自のスキームより速い）。base に path を足し、t= にトークンを付けて呼ぶ */
 export interface NativeServer {
