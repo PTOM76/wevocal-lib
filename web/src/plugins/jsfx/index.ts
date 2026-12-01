@@ -108,6 +108,8 @@ class JsfxProcessor extends AudioWorkletProcessor {
       this.fx.env(sampleRate, n)
       this.fx.block()
       for (let i = 0; i < n; i++) this.fx.sample(L, R, i)
+      // 数でない値と無限大は 0 にする（ミキサーより先の音を止めないように）
+      for (let i = 0; i < n; i++) { if (!Number.isFinite(L[i])) L[i] = 0; if (!Number.isFinite(R[i])) R[i] = 0 }
       // 状態が変わっていたら知らせる（つまみが変わったときと、約 1 秒ごと）
       this.since += n
       if (this.fx.hasSerialize && (changed || this.since >= sampleRate)) {

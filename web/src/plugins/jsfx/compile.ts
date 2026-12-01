@@ -59,6 +59,8 @@ function parseSlider(index: number, rest: string): JsfxSlider | null {
 }
 
 export function parseJsfx(text: string): JsfxInfo {
+  // EEL2 の前処理（<? … ?>。読み込むときにコードを作る）には対応しない
+  if (/<\?/.test(text.replace(/^\s*\/\/.*$/gm, ''))) throw new Error('JSFX の前処理（<? ?>）には対応していません')
   const sliders: JsfxSlider[] = []
   const sections: Record<string, string> = {}
   const unsupported: string[] = []
@@ -128,6 +130,7 @@ export function compileJsfx(info: JsfxInfo, memory = 1 << 20): string {
   }
   const sections = ['init', 'slider', 'block', 'sample', 'serialize'].map(section)
   const sliderCases = Array.from({ length: 64 }, (_, k) => `case ${k + 1}:return ${sliderVar(k + 1)};`).join('')
+  const setAny = Array.from({ length: 64 }, (_, k) => `case ${k + 1}:${sliderVar(k + 1)}=v;break;`).join('')
   const setCases = info.sliders.map((s) => `case ${s.index}:${sliderVar(s.index)}=v;break;`).join('')
   return `(function(){
 const N=${memory};const M=new Float64Array(N+1);const G=new Float64Array(65537);
@@ -143,7 +146,9 @@ const memgetv=(d,n)=>0;
 const SER={w:true,buf:[],pos:0,rd(){return this.pos<this.buf.length?this.buf[this.pos++]:0}};
 const fmem=(d,n)=>{d=Math.floor(d);n=Math.max(0,Math.floor(n));for(let k=0;k<n;k++){const a=ix(d+k);if(SER.w)SER.buf.push(M[a]);else M[a]=SER.rd()}return n};
 let ${[...globals].map((g) => `${g}=0`).join(',')};
-const getspl=(i)=>i==0?g_spl0:i==1?g_spl1:0;
+const getspl=(i)=>{i=Math.floor(i);return i==0?g_spl0:i==1?g_spl1:0};
+const setspl=(i,v)=>{i=Math.floor(i);if(i==0)g_spl0=v;else if(i==1)g_spl1=v;return v};
+function setslider(i,v){switch(Math.floor(i)){${setAny}}return v}
 function getslider(i){switch(Math.floor(i)){${sliderCases}}return 0}
 ${functions.join('\n')}
 ${sections.join('\n')}

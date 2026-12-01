@@ -112,6 +112,8 @@ export function tokenize(src: string): Tok[] {
 /** 2 項の演算子の強さ（大きいほど先） */
 const BIN: Record<string, number> = { '||': 1, '&&': 2, '|': 3, '~': 4, '&': 5, '==': 6, '!=': 6, '===': 6, '!==': 6, '<': 7, '>': 7, '<=': 7, '>=': 7, '<<': 8, '>>': 8, '+': 9, '-': 9, '*': 10, '/': 10, '%': 10, '^': 11 }
 const ASSIGN = new Set(['=', '+=', '-=', '*=', '/=', '%=', '^=', '|=', '&=', '~='])
+/** 代入できるもの（変数、メモリ、spl(n)、slider(n)） */
+const isTarget = (n: Node) => n.t === 'var' || n.t === 'mem' || n.t === 'gmem' || (n.t === 'call' && /^(spl|slider)$/i.test(n.n))
 
 export class Parser {
   private p = 0
@@ -208,7 +210,7 @@ export class Parser {
   private assign(): Node {
     const target = this.ternary()
     const t = this.peek()
-    if (t.k === 'op' && ASSIGN.has(t.v) && (target.t === 'var' || target.t === 'mem' || target.t === 'gmem')) {
+    if (t.k === 'op' && ASSIGN.has(t.v) && isTarget(target)) {
       this.p++
       return { t: 'asg', op: t.v, target, v: this.assign() }
     }
@@ -236,7 +238,13 @@ export class Parser {
       if (t.k !== 'op' || prec === undefined || prec < min) return a
       this.p++
       // ^ は右から
-      const b = this.binary(t.v === '^' ? prec : prec + 1)
+      let b = this.binary(t.v === '^' ? prec : prec + 1)
+      // 右側の代入（a && b = 1 は a && (b = 1)）
+      const nt = this.peek()
+      if (nt.k === 'op' && ASSIGN.has(nt.v) && isTarget(b)) {
+        this.p++
+        b = { t: 'asg', op: nt.v, target: b, v: this.assign() }
+      }
       a = { t: 'bin', op: t.v, a, b }
     }
   }
@@ -508,6 +516,14 @@ export class Gen {
     if (target.t === 'var') {
       const name = this.varName(target.n)
       return { s: val.s, e: `(${name}=${apply(name, val.e)})` }
+    }
+    // spl(n) と slider(n) は、番号で決まる変数に入れる
+    if (target.t === 'call') {
+      const fn = target.n.toLowerCase() === 'spl' ? 'spl' : 'slider'
+      const idx = this.gen(target.args[0] ?? { t: 'num', v: 0 })
+      const t = this.temp()
+      const k = this.keep(idx)
+      return { s: k.s + val.s, e: `(${t}=${apply(`get${fn}(${k.e})`, val.e)},set${fn}(${k.e},${t}))` }
     }
     // メモリは番地を先に決める
     const addr = target.t === 'mem' ? this.all([target.base, target.idx]) : null

@@ -195,6 +195,26 @@ avail = file_avail(0);
     await expect(jsfxPackage('desc:X\nimport nothing.jsfx-inc\n@sample\n', 'x.jsfx', resolve)).rejects.toMatchObject({ code: 'jsfx' })
   })
 
+  it('演算子の右側の代入（a && b *= -1）と、spl(n)、slider(n) への代入', () => {
+    const fx = load(`desc:Targets
+slider1:1<0,1,1>Invert
+slider2:0<0,10>Other
+@sample
+x = spl0;
+slider1 && x *= -1;
+spl(1) = spl(0) * 2;
+slider(2) = 3;
+spl0 = x + slider2;
+`)
+    const [L, R] = run(fx, [0.5])
+    expect(L[0]).toBe(-0.5 + 3)
+    expect(R[0]).toBe(1)
+  })
+
+  it('前処理（<? ?>）は分かるエラーにする', () => {
+    expect(() => parseJsfx('desc:Pre\n@init\nn = <? printf("%d", 2) ?>;\n')).toThrow(/<\? \?>/)
+  })
+
   it('変換できないときは jsfx のエラー', async () => {
     await expect(jsfxPackage('desc:Bad\n@sample\nspl0 = (1 + ;\n', 'bad.jsfx')).rejects.toMatchObject({ code: 'jsfx' })
   })
