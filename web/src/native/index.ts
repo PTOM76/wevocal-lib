@@ -66,7 +66,7 @@ export async function pickVstFolder(): Promise<string | null> {
 }
 
 export async function scanNativeVst(): Promise<NativeVst[]> {
-  const r = await fetch(`${NATIVE_BASE}/vst/scan`, { method: 'POST', body: JSON.stringify(vstFolders()) })
+  const r = await fetch(`${NATIVE_BASE}/vst/scan`, { method: 'POST', body: JSON.stringify(pluginFolders()) })
   if (!r.ok) throw new Error(await r.text())
   return r.json()
 }
@@ -168,7 +168,7 @@ export function setJsfxFolders(dirs: string[]) {
 
 /** REAPER の Effects と足したフォルダーから JSFX を探す（ネイティブ版） */
 export async function scanNativeJsfx(): Promise<NativeJsfx[]> {
-  const r = await fetch(`${NATIVE_BASE}/jsfx/scan`, { method: 'POST', body: JSON.stringify(jsfxFolders()) })
+  const r = await fetch(`${NATIVE_BASE}/jsfx/scan`, { method: 'POST', body: JSON.stringify(pluginFolders()) })
   if (!r.ok) throw new Error(await r.text())
   return r.json()
 }
@@ -178,4 +178,25 @@ export async function readNativeText(path: string): Promise<string | null> {
   if (!isNative()) return null
   const r = await fetch(`${NATIVE_BASE}/fs/read?path=${encodeURIComponent(path)}`).catch(() => null)
   return r?.ok ? r.text() : null
+}
+
+/** 利用者が足した、プラグイン（VST と JSFX）を探すフォルダー（前に VST と JSFX に別々に足したものも合わせる） */
+export function pluginFolders(): string[] {
+  return [...new Set([...readFolders(FOLDERS_KEY), ...readFolders(JSFX_FOLDERS_KEY)])]
+}
+
+export function setPluginFolders(dirs: string[]) {
+  try {
+    localStorage.setItem(FOLDERS_KEY, JSON.stringify(dirs))
+    localStorage.setItem(JSFX_FOLDERS_KEY, JSON.stringify(dirs))
+  } catch {}
+  scanned = null
+}
+
+function readFolders(key: string): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? '[]') as string[]
+  } catch {
+    return []
+  }
 }

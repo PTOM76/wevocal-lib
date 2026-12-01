@@ -2,10 +2,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Box, Button, IconButton, Tab, Tabs, TextField, Typography } from '@mui/material'
 import { pevenFont } from 'pevenmui'
-import { fetchPackage, fxText, installPackage, installedInstruments, installedPlugins, installedTools, pluginSource, pluginsVersion, removePlugin, subscribePlugins, updatePlugin, vstPackage, vstPackageFromFile, vstPackageFromUrl, wamPackageFromUrl, jsfxPackage, jsfxPackageFromUrl, type PluginPackage } from '../plugins'
+import { fetchPackage, fxText, installPackage, installedInstruments, installedPlugins, installedTools, pluginSource, pluginsVersion, removePlugin, subscribePlugins, updatePlugin, vstPackageFromFile, vstPackageFromUrl, wamPackageFromUrl, jsfxPackage, jsfxPackageFromUrl, type PluginPackage } from '../plugins'
 import PluginConfirmDialog, { pluginErrorText as errorText } from './PluginConfirmDialog'
-import NativeJsfxList from './NativeJsfxList'
-import { isNative, isNativeVst, readReaperJsfx, pickVstFolder, readNativeVst, scanNativeVst, setVstFolders, vstFolders, type NativeVst } from '../native'
+import NativePluginList from './NativePluginList'
+import { isNative, isNativeVst, readReaperJsfx } from '../native'
 import { canInstall as installable, catalogPackage, useCatalog, type CatalogPlugin } from './pluginCatalog'
 
 /** この画面が使う訳文のキー（アプリの訳文に同じキーを置く） */
@@ -13,7 +13,7 @@ export type PluginManagerKey =
   | 'plugins.intro' | 'plugins.url' | 'plugins.add' | 'plugins.empty' | 'plugins.remove' | 'plugins.confirmTitle' | 'plugins.author' | 'plugins.version' | 'plugins.permissions'
   | 'plugins.permissionsNone' | 'plugins.notice' | 'plugins.install' | 'plugins.cancel' | 'plugins.replace' | 'plugins.update' | 'plugins.updated' | 'plugins.upToDate' | 'plugins.noSource'
   | 'plugins.vst.pick' | 'plugins.vst.notice' | 'plugins.vst.warning' | 'plugins.vst.load' | 'plugins.vst.loadHeavy' | 'plugins.error.fetch' | 'plugins.error.vst' | 'plugins.error.wam' | 'plugins.error.manifest' | 'plugins.error.api' | 'plugins.error.kind' | 'plugins.error.format' | 'plugins.error.id' | 'plugins.error.processor' | 'plugins.error.reserved'
-  | 'plugins.warning.folderOnly' | 'plugins.vst.scan' | 'plugins.vst.scanEmpty' | 'plugins.vst.addFolder' | 'plugins.vst.warningNative' | 'plugins.jsfx.pick' | 'plugins.error.jsfx' | 'plugins.jsfx.scan' | 'plugins.jsfx.scanEmpty'
+  | 'plugins.warning.folderOnly' | 'plugins.vst.scan' | 'plugins.vst.scanEmpty' | 'plugins.vst.addFolder' | 'plugins.vst.warningNative' | 'plugins.jsfx.pick' | 'plugins.error.jsfx' | 'plugins.pick' | 'plugins.scan' | 'plugins.scanEmpty'
 
 export type PluginManagerCatalogKey =
   | 'plugins.catalog' | 'plugins.catalog.search' | 'plugins.catalog.loading' | 'plugins.catalog.error' | 'plugins.catalog.empty' | 'plugins.catalog.unsupported' | 'plugins.catalog.installed' | 'plugins.catalog.source'
@@ -66,7 +66,6 @@ export default function PluginManager(p: PluginManagerProps) {
   const [pending, setPending] = useState<PluginPackage | null>(null)
 
   const fileInput = useRef<HTMLInputElement>(null)
-  const jsfxInput = useRef<HTMLInputElement>(null)
   useEffect(() => {
     let active = true
     void Promise.all(list.map((plugin) => pluginSource(plugin.manifest.id))).then((sources) => {
@@ -93,6 +92,13 @@ export default function PluginManager(p: PluginManagerProps) {
     } finally {
       setBusy(false)
     }
+  }
+  /** プラグインのファイルを選んだとき（.dll、.vst3 なら VST、ほかは JSFX） */
+  const pickFiles = async (picked: FileList | null) => {
+    const files = [...(picked ?? [])]
+    const dll = files.find((f) => /\.(dll|vst3)$/i.test(f.name))
+    if (dll && p.vst) return pickDll(dll)
+    return pickJsfx(picked)
   }
   /** DLL のファイルを選んだとき */
   const pickDll = async (file: File | undefined) => {
@@ -129,7 +135,7 @@ export default function PluginManager(p: PluginManagerProps) {
       setError(errorText(t, e))
     } finally {
       setBusy(false)
-      if (jsfxInput.current) jsfxInput.current.value = ''
+      if (fileInput.current) fileInput.current.value = ''
     }
   }
   /** 処理の間は押せなくし、失敗は欄の下に出す（NativeJsfxList から使う） */
@@ -175,51 +181,7 @@ export default function PluginManager(p: PluginManagerProps) {
       setBusy(false)
     }
   }
-  // ネイティブ版: このパソコンの VST（決まったフォルダーを探す）
-  const [found, setFound] = useState<NativeVst[] | null>(null)
-  const scan = async () => {
-    setBusy(true)
-    setError('')
-    try {
-      setFound(await scanNativeVst())
-    } catch (e) {
-      setError(errorText(t, e))
-    } finally {
-      setBusy(false)
-    }
-  }
-  // VST を探すフォルダーを足す（足したら探し直す）
-  const [folders, setFolders] = useState(vstFolders)
-  const saveFolders = (dirs: string[]) => {
-    setVstFolders(dirs)
-    setFolders(dirs)
-    if (found) void scan()
-  }
-  const addFolder = async () => {
-    try {
-      const dir = await pickVstFolder()
-      if (dir && !folders.includes(dir)) {
-        setVstFolders([...folders, dir])
-        setFolders([...folders, dir])
-        await scan()
-      }
-    } catch (e) {
-      setError(errorText(t, e))
-    }
-  }
-  const pickNative = async (v: NativeVst) => {
-    setBusy(true)
-    setError('')
-    setWarning('')
-    try {
-      await offer(await vstPackage(await readNativeVst(v.path), v.name))
-    } catch (e) {
-      setError(errorText(t, e))
-    } finally {
-      setBusy(false)
-    }
-  }
-  const native = isNativeVst()
+  const native = isNative()
   const filteredCatalog = catalog.filter((entry) => `${entry.name} ${entry.author} ${entry.description} ${entry.categories.join(' ')} ${entry.keywords.join(' ')}`.toLocaleLowerCase().includes(catalogQuery.trim().toLocaleLowerCase()))
 
   return (
@@ -238,61 +200,14 @@ export default function PluginManager(p: PluginManagerProps) {
         </Button>
       </Box>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-        <input ref={jsfxInput} type="file" accept=".jsfx,.jsfx-inc,.txt,.eel,text/plain" hidden multiple onChange={(e) => void pickJsfx(e.target.files)} />
-        <Button size="small" disabled={busy} onClick={() => jsfxInput.current?.click()}>
-          {t('plugins.jsfx.pick')}
+        {/* VST（.dll、.vst3）と JSFX（取り込むファイルも一緒に選べる）を、選んだファイルの拡張子で見分ける */}
+        <input ref={fileInput} type="file" accept={p.vst ? '.dll,.vst3,.jsfx,.jsfx-inc,.txt,.eel' : '.jsfx,.jsfx-inc,.txt,.eel'} hidden multiple onChange={(e) => void pickFiles(e.target.files)} />
+        <Button size="small" disabled={busy} onClick={() => fileInput.current?.click()}>
+          {t('plugins.pick')}
         </Button>
+        {p.vst && !native && <Typography sx={{ fontSize: pevenFont('sm'), color: 'text.secondary' }}>{t('plugins.vst.notice')}</Typography>}
       </Box>
-      {isNative() && <NativeJsfxList t={t} busy={busy} run={run} offer={offer} />}
-      {p.vst && (
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <input ref={fileInput} type="file" accept=".dll,.vst3" hidden onChange={(e) => void pickDll(e.target.files?.[0])} />
-          <Button size="small" disabled={busy} onClick={() => fileInput.current?.click()}>
-            {t('plugins.vst.pick')}
-          </Button>
-          {native && (
-            <>
-              <Button size="small" disabled={busy} onClick={() => void scan()}>
-                {t('plugins.vst.scan')}
-              </Button>
-              <Button size="small" disabled={busy} onClick={() => void addFolder()}>
-                {t('plugins.vst.addFolder')}
-              </Button>
-            </>
-          )}
-          {!native && <Typography sx={{ fontSize: pevenFont('sm'), color: 'text.secondary' }}>{t('plugins.vst.notice')}</Typography>}
-        </Box>
-      )}
-      {p.vst && native && folders.map((dir) => (
-        <Box key={dir} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <Typography noWrap sx={{ flex: 1, minWidth: 0, fontSize: pevenFont('sm'), color: 'text.secondary' }}>
-            {dir}
-          </Typography>
-          <IconButton size="small" aria-label={t('plugins.remove')} title={t('plugins.remove')} disabled={busy} onClick={() => saveFolders(folders.filter((d) => d !== dir))}>
-            ×
-          </IconButton>
-        </Box>
-      ))}
-      {p.vst && found && (
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, maxHeight: 240, overflow: 'auto' }}>
-          {!found.length && <Typography sx={{ fontSize: pevenFont('sm'), color: 'text.secondary' }}>{t('plugins.vst.scanEmpty')}</Typography>}
-          {found.map((v) => (
-            <Box key={v.path} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <Box sx={{ flex: 1, minWidth: 0 }}>
-                <Typography noWrap sx={{ fontSize: pevenFont('base') }}>
-                  {v.name}
-                </Typography>
-                <Typography noWrap sx={{ fontSize: pevenFont('sm'), color: 'text.secondary' }}>
-                  {v.vst3 ? 'VST3' : 'VST2'} · {v.bits} bit · {v.path}
-                </Typography>
-              </Box>
-              <Button size="small" disabled={busy} onClick={() => void pickNative(v)} sx={{ flexShrink: 0 }}>
-                {t('plugins.install')}
-              </Button>
-            </Box>
-          ))}
-        </Box>
-      )}
+      {native && <NativePluginList t={t} busy={busy} run={run} offer={offer} vst={!!p.vst && isNativeVst()} />}
       {warning && <Typography sx={{ fontSize: pevenFont('sm'), color: 'warning.main' }}>{warning}</Typography>}
       {(!p.registryUrl || tab === 'installed') && (
         <>
