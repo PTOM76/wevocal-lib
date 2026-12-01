@@ -2,7 +2,7 @@
 import { FxBase, SMOOTH } from '../../../plugin-sdk/FxBase'
 import { addLoadGuard, autoBypassEnabled, clearLoad, countProcessor, loadOf, reportLoad, setOverloaded } from './registry'
 import { mountVstGui } from './vst/gui'
-import { createNativeVstNode, type NativeVstNode } from './vst/nativeRing'
+import { createNativeVstNode, emulatedVst, NATIVE_DELAY, type NativeVstNode } from './vst/nativeRing'
 import { isNativeVst } from '../native'
 import { readySnapshot, vstSnapshot } from './vst/snapshot'
 import { processorName, type FxPlugin, type HostInfo, type PluginManifest } from '../../../plugin-sdk'
@@ -133,13 +133,13 @@ class WorkletFx extends FxBase {
     // ネイティブ版の再生（リアルタイム）では、VST をネイティブ側で動かす。作れなければ（VST3、32 ビットなど）エミュレーターで動かす
     if (this.pkg.manifest.format === 'vst' && this.ctx instanceof AudioContext && isNativeVst()) {
       this.waiting = true
-      super.setOn(false)
+      this.turn(false)
       void createNativeVstNode(this.ctx, this.pkg, this.state, this.sidechainIn ? 2 : 1).then((n) => {
         if (this.disposed) return n?.dispose()
         if (!n) {
           this.waiting = false
           this.buildEmulated()
-          if (!this.waiting) super.setOn(this.wanted && !this.overloaded)
+          if (!this.waiting) this.turn(this.wanted && !this.overloaded)
           return
         }
         this.waiting = false
@@ -148,7 +148,7 @@ class WorkletFx extends FxBase {
         if (this.sidechainIn) this.sidechainIn.connect(n.node, 0, 1)
         this.src.connect(n.node).connect(this.dst)
         this.apply(this.latest, this.ctx.currentTime)
-        super.setOn(this.wanted && !this.overloaded)
+        this.turn(this.wanted && !this.overloaded)
       })
       return
     }
@@ -160,11 +160,11 @@ class WorkletFx extends FxBase {
     if (ready.get(this.ctx)?.has(moduleKey(this.pkg))) this.attach()
     else {
       this.waiting = true
-      super.setOn(false)
+      this.turn(false)
       void loadModule(this.ctx, this.pkg).then((ok) => {
         this.waiting = false
         if (ok && !this.disposed) this.attach()
-        super.setOn(this.wanted && !this.overloaded)
+        this.turn(this.wanted && !this.overloaded)
       })
     }
   }
@@ -244,9 +244,16 @@ class WorkletFx extends FxBase {
     if (this.overloaded) return
     this.overloaded = true
     setOverloaded(this.pkg.manifest.id, true)
-    super.setOn(false)
+    this.turn(false)
   }
 
+  /** 中のノードを通すか素通しにするか。読み込み中と重くて止めたときの素通しは、オンのときと同じだけ遅らせる（FxBase の setBypassDelay） */
+  private turn(on: boolean, immediate = false) {
+    super.setOn(on, immediate)
+    const native = this.pkg.manifest.format === 'vst' && this.ctx instanceof AudioContext && isNativeVst() && !emulatedVst.has(this.pkg.manifest.id)
+    const late = (native ? NATIVE_DELAY : 0) + (this.pkg.manifest.latency ?? 0)
+    this.setBypassDelay(!on && this.wanted ? late / this.ctx.sampleRate : 0)
+  }
   setOn(on: boolean, immediate = false) {
     if (on && !this.wanted) {
       this.overloaded = false
@@ -254,7 +261,7 @@ class WorkletFx extends FxBase {
       setOverloaded(this.pkg.manifest.id, false)
     }
     this.wanted = on
-    super.setOn(on && !this.overloaded && !this.waiting, immediate)
+    this.turn(on && !this.overloaded && !this.waiting, immediate)
   }
 
   protected apply(v: Record<string, number>, now: number) {
