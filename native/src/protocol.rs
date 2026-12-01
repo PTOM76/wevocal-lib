@@ -295,6 +295,8 @@ impl Host {
             }
             // ファイルの出し入れ（fs.rs。画面のファイルの仕組みの代わり）
             (m, p) if p.starts_with("/fs/") => crate::fs::handle(m, p, &query, req.body()).unwrap_or_else(|| Err("not found".into())).map_err(|e| (StatusCode::BAD_REQUEST, e)),
+            // JSFX を探す（本文は足したフォルダーの一覧（JSON））
+            ("POST", "/jsfx/scan") => Ok(serde_json::to_vec(&crate::scan::scan_jsfx(&serde_json::from_slice::<Vec<String>>(req.body()).unwrap_or_default())).unwrap_or_default()),
             ("GET", "/jsfx/file") => query.get("path").and_then(|p| crate::scan::read_reaper_jsfx(p)).ok_or((StatusCode::NOT_FOUND, "not found".to_string())),
             ("GET", "/vst/pickdir") => Ok(serde_json::to_vec(&crate::scan::pick_folder()).unwrap_or_default()),
             ("GET", "/vst/file") => query.get("path").and_then(|p| crate::scan::read_plugin(p)).ok_or((StatusCode::FORBIDDEN, "not a plugin".to_string())),

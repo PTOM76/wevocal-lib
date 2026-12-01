@@ -113,6 +113,56 @@ fn reaper_effects() -> Option<PathBuf> {
     Some(base.join("REAPER").join("Effects"))
 }
 
+/// 見つけた JSFX（場所、Effects からの相対のパス（Effects の外なら場所と同じ）、desc の名前）
+#[derive(serde::Serialize)]
+pub struct FoundJsfx {
+    path: String,
+    rel: String,
+    name: String,
+}
+
+/// JSFX を探す（REAPER の Effects と、足したフォルダー。先頭 4 KB に desc: があるファイル。.jsfx-inc や画像などは除く）
+pub fn scan_jsfx(extra: &[String]) -> Vec<FoundJsfx> {
+    let effects = reaper_effects().and_then(|p| std::fs::canonicalize(p).ok());
+    let mut roots: Vec<PathBuf> = effects.iter().cloned().collect();
+    roots.extend(extra.iter().map(PathBuf::from));
+    let mut out = Vec::new();
+    fn walk(d: &Path, depth: u32, effects: &Option<PathBuf>, out: &mut Vec<FoundJsfx>) {
+        let Ok(rd) = std::fs::read_dir(d) else { return };
+        for e in rd.flatten() {
+            if out.len() >= 5000 {
+                return;
+            }
+            let p = e.path();
+            if p.is_dir() {
+                if depth < 6 && !e.file_name().to_string_lossy().starts_with('.') {
+                    walk(&p, depth + 1, effects, out);
+                }
+                continue;
+            }
+            let lower = e.file_name().to_string_lossy().to_lowercase();
+            let ext = lower.rsplit_once('.').map(|(_, x)| x.to_string());
+            if !matches!(ext.as_deref(), None | Some("jsfx") | Some("txt")) && !lower.contains(' ') {
+                continue;
+            }
+            let Ok(mut f) = std::fs::File::open(&p) else { continue };
+            let mut head = vec![0u8; 4096];
+            let n = std::io::Read::read(&mut f, &mut head).unwrap_or(0);
+            let text = String::from_utf8_lossy(&head[..n]);
+            let Some(desc) = text.lines().find_map(|l| l.trim_start().strip_prefix("desc:")) else { continue };
+            let canon = std::fs::canonicalize(&p).unwrap_or(p.clone());
+            let rel = effects.as_ref().and_then(|r| canon.strip_prefix(r).ok()).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_else(|| p.to_string_lossy().to_string());
+            out.push(FoundJsfx { path: p.to_string_lossy().to_string(), rel, name: desc.trim().to_string() });
+        }
+    }
+    for r in &roots {
+        walk(r, 0, &effects, &mut out);
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.dedup_by(|a, b| a.path == b.path);
+    out
+}
+
 /// REAPER の JSFX を読む（Effects からの相対のパス。拡張子が無ければ .jsfx も試す。Effects の外は読ませない）
 pub fn read_reaper_jsfx(rel: &str) -> Option<Vec<u8>> {
     let root = std::fs::canonicalize(reaper_effects()?).ok()?;
@@ -170,4 +220,38 @@ pub fn read_project(path: &str) -> Option<Vec<u8>> {
         return None;
     }
     std::fs::read(path).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 仮の JSFX（拡張子なし、.jsfx、空白を含む名前）を探し、.jsfx-inc と desc の無いファイルは除く
+    #[test]
+    fn scan_jsfx_finds_desc_files() {
+        let dir = std::env::temp_dir().join(format!("wevocal-jsfx-test-{}", std::process::id()));
+        let sub = dir.join("mine");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("plain"), "desc:Plain One\n@sample\n").unwrap();
+        std::fs::write(sub.join("two.jsfx"), "// x\ndesc: Second\n").unwrap();
+        std::fs::write(sub.join("Name v1.0 (Left)"), "desc:Third\n").unwrap();
+        std::fs::write(sub.join("lib.jsfx-inc"), "desc:Not this\n").unwrap();
+        std::fs::write(sub.join("notes.txt"), "no description here\n").unwrap();
+        let found = scan_jsfx(&[dir.to_string_lossy().to_string()]);
+        let names: Vec<_> = found.iter().filter(|f| f.path.contains("wevocal-jsfx-test")).map(|f| f.name.as_str()).collect();
+        assert_eq!(names, vec!["Plain One", "Second", "Third"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 名前でファイルを探す（大文字小文字を区別しない、サブフォルダーも）
+    #[test]
+    fn find_files_by_name() {
+        let dir = std::env::temp_dir().join(format!("wevocal-find-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("a/b")).unwrap();
+        std::fs::write(dir.join("a/b/Vocal.WAV"), b"x").unwrap();
+        let r = find_files(&dir.to_string_lossy(), &["vocal.wav".to_string(), "missing.wav".to_string()]);
+        assert!(r.get("vocal.wav").is_some_and(|p| p.ends_with("Vocal.WAV")));
+        assert!(!r.contains_key("missing.wav"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

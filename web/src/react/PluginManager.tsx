@@ -4,7 +4,8 @@ import { Box, Button, IconButton, Tab, Tabs, TextField, Typography } from '@mui/
 import { pevenFont } from 'pevenmui'
 import { fetchPackage, fxText, installPackage, installedInstruments, installedPlugins, installedTools, pluginSource, pluginsVersion, removePlugin, subscribePlugins, updatePlugin, vstPackage, vstPackageFromFile, vstPackageFromUrl, wamPackageFromUrl, jsfxPackage, jsfxPackageFromUrl, type PluginPackage } from '../plugins'
 import PluginConfirmDialog, { pluginErrorText as errorText } from './PluginConfirmDialog'
-import { isNativeVst, readReaperJsfx, pickVstFolder, readNativeVst, scanNativeVst, setVstFolders, vstFolders, type NativeVst } from '../native'
+import NativeJsfxList from './NativeJsfxList'
+import { isNative, isNativeVst, readReaperJsfx, pickVstFolder, readNativeVst, scanNativeVst, setVstFolders, vstFolders, type NativeVst } from '../native'
 import { canInstall as installable, catalogPackage, useCatalog, type CatalogPlugin } from './pluginCatalog'
 
 /** この画面が使う訳文のキー（アプリの訳文に同じキーを置く） */
@@ -12,7 +13,7 @@ export type PluginManagerKey =
   | 'plugins.intro' | 'plugins.url' | 'plugins.add' | 'plugins.empty' | 'plugins.remove' | 'plugins.confirmTitle' | 'plugins.author' | 'plugins.version' | 'plugins.permissions'
   | 'plugins.permissionsNone' | 'plugins.notice' | 'plugins.install' | 'plugins.cancel' | 'plugins.replace' | 'plugins.update' | 'plugins.updated' | 'plugins.upToDate' | 'plugins.noSource'
   | 'plugins.vst.pick' | 'plugins.vst.notice' | 'plugins.vst.warning' | 'plugins.vst.load' | 'plugins.vst.loadHeavy' | 'plugins.error.fetch' | 'plugins.error.vst' | 'plugins.error.wam' | 'plugins.error.manifest' | 'plugins.error.api' | 'plugins.error.kind' | 'plugins.error.format' | 'plugins.error.id' | 'plugins.error.processor' | 'plugins.error.reserved'
-  | 'plugins.warning.folderOnly' | 'plugins.vst.scan' | 'plugins.vst.scanEmpty' | 'plugins.vst.addFolder' | 'plugins.vst.warningNative' | 'plugins.jsfx.pick' | 'plugins.error.jsfx'
+  | 'plugins.warning.folderOnly' | 'plugins.vst.scan' | 'plugins.vst.scanEmpty' | 'plugins.vst.addFolder' | 'plugins.vst.warningNative' | 'plugins.jsfx.pick' | 'plugins.error.jsfx' | 'plugins.jsfx.scan' | 'plugins.jsfx.scanEmpty'
 
 export type PluginManagerCatalogKey =
   | 'plugins.catalog' | 'plugins.catalog.search' | 'plugins.catalog.loading' | 'plugins.catalog.error' | 'plugins.catalog.empty' | 'plugins.catalog.unsupported' | 'plugins.catalog.installed' | 'plugins.catalog.source'
@@ -131,6 +132,19 @@ export default function PluginManager(p: PluginManagerProps) {
       if (jsfxInput.current) jsfxInput.current.value = ''
     }
   }
+  /** 処理の間は押せなくし、失敗は欄の下に出す（NativeJsfxList から使う） */
+  const run = async (job: () => Promise<void>) => {
+    setBusy(true)
+    setError('')
+    setWarning('')
+    try {
+      await job()
+    } catch (e) {
+      setError(errorText(t, e))
+    } finally {
+      setBusy(false)
+    }
+  }
   const installFromCatalog = async (entry: CatalogPlugin) => {
     setBusy(true)
     setError('')
@@ -229,6 +243,7 @@ export default function PluginManager(p: PluginManagerProps) {
           {t('plugins.jsfx.pick')}
         </Button>
       </Box>
+      {isNative() && <NativeJsfxList t={t} busy={busy} run={run} offer={offer} />}
       {p.vst && (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <input ref={fileInput} type="file" accept=".dll,.vst3" hidden onChange={(e) => void pickDll(e.target.files?.[0])} />

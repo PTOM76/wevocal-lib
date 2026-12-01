@@ -132,3 +132,40 @@ export async function findNativeFiles(dir: string, names: string[]): Promise<Rec
   const r = await fetch(`${NATIVE_BASE}/file/find`, { method: 'POST', body: JSON.stringify({ dir, names }) }).catch(() => null)
   return r?.ok ? r.json() : {}
 }
+/** このパソコンの JSFX（場所、REAPER の Effects からの相対のパス、desc の名前） */
+export interface NativeJsfx {
+  path: string
+  rel: string
+  name: string
+}
+
+const JSFX_FOLDERS_KEY = 'wevocal.jsfxFolders'
+
+/** 利用者が足した、JSFX を探すフォルダー */
+export function jsfxFolders(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(JSFX_FOLDERS_KEY) ?? '[]') as string[]
+  } catch {
+    return []
+  }
+}
+
+export function setJsfxFolders(dirs: string[]) {
+  try {
+    localStorage.setItem(JSFX_FOLDERS_KEY, JSON.stringify(dirs))
+  } catch {}
+}
+
+/** REAPER の Effects と足したフォルダーから JSFX を探す（ネイティブ版） */
+export async function scanNativeJsfx(): Promise<NativeJsfx[]> {
+  const r = await fetch(`${NATIVE_BASE}/jsfx/scan`, { method: 'POST', body: JSON.stringify(jsfxFolders()) })
+  if (!r.ok) throw new Error(await r.text())
+  return r.json()
+}
+
+/** ファイルをテキストで読む（ネイティブ版。無ければ null） */
+export async function readNativeText(path: string): Promise<string | null> {
+  if (!isNative()) return null
+  const r = await fetch(`${NATIVE_BASE}/fs/read?path=${encodeURIComponent(path)}`).catch(() => null)
+  return r?.ok ? r.text() : null
+}
