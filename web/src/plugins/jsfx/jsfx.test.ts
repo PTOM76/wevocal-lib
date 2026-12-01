@@ -1,6 +1,6 @@
 // JSFX の変換のテスト（自作の短い JSFX で、スライダーの読み取りと、処理の結果を確かめる）
 import { describe, expect, it } from 'vitest'
-import { compileJsfx, parseJsfx } from './compile'
+import { compileJsfx, parseJsfx, preprocess } from './compile'
 import { jsfxPackage } from './index'
 
 type Fx = { env(sr: number, bs: number): void; setSlider(i: number, v: number): void; init(): void; slider(): void; block(): void; sample(L: Float32Array, R: Float32Array, i: number): void; latency(): number }
@@ -250,10 +250,18 @@ spl1 = z + (big > 0);
     expect(R[0]).toBe(-3 + 1)
   })
 
-  it('前処理（<? ?>）は分かるエラーにする', () => {
-    expect(() => parseJsfx('desc:Pre\n@init\nn = <? printf("%d", 2) ?>;\n')).toThrow(/<\? \?>/)
+  it('前処理（<? ?>）を動かして、printf で出したコードに置き換える（かたまりの間で変数を共有）', () => {
+    const src = 'desc:Pre\n@init\n<? n = 3; ?>\ncount = <? printf("%d", n) ?>;\n<? loop(i = 0; n, printf("ch%d = %d;\\n", i, i * 10); i += 1) ?>\n@sample\nspl0 = count * 100 + ch2;\n'
+    expect(preprocess(src)).toContain('count = 3;')
+    expect(preprocess(src)).toContain('ch2 = 20;')
+    const [L] = run(load(src), [0])
+    expect(L[0]).toBe(320)
   })
 
+  it('printf の書式（幅、0 埋め、桁数、16 進、文字列、%%）', () => {
+    const out = preprocess('<? printf("[%5d|%-4d|%03d|%.2f|%x|%X|%s|%c|%%|%+d]", 42, 7, 5, 3.14159, 255, 255, "ab", 65, 3) ?>')
+    expect(out).toBe('[   42|7   |005|3.14|ff|FF|ab|A|%|+3]')
+  })
   it('変換できないときは jsfx のエラー', async () => {
     await expect(jsfxPackage('desc:Bad\n@sample\nspl0 = (1 + ;\n', 'bad.jsfx')).rejects.toMatchObject({ code: 'jsfx' })
   })

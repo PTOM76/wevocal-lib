@@ -1,5 +1,5 @@
 // JSFX のファイルを読み、つまみ（slider の行）と、各区切り（@init、@slider、@block、@sample、@serialize）を JS に変換した processor のソースを作る
-import { Parser, Gen, globalName, newContext, type FnDef, type Node } from './eel'
+import { Parser, Gen, globalName, newContext, STR_BASE, type FnDef, type Node } from './eel'
 
 export interface JsfxSlider {
   /** slider1 なら 1 */
@@ -58,9 +58,8 @@ function parseSlider(index: number, rest: string): JsfxSlider | null {
   return { index, variable: m[1], default: Number.isFinite(def) ? def : 0, min, max, step, choices, name: name || `slider${index}`, hidden }
 }
 
-export function parseJsfx(text: string): JsfxInfo {
-  // EEL2 の前処理（<? … ?>。読み込むときにコードを作る）には対応しない
-  if (/<\?/.test(text.replace(/^\s*\/\/.*$/gm, ''))) throw new Error('JSFX の前処理（<? ?>）には対応していません')
+export function parseJsfx(source: string): JsfxInfo {
+  const text = preprocess(source)
   const sliders: JsfxSlider[] = []
   const sections: Record<string, string> = {}
   const unsupported: string[] = []
@@ -132,18 +131,7 @@ export function compileJsfx(info: JsfxInfo, memory = 1 << 20): string {
   const setAny = Array.from({ length: 64 }, (_, k) => `case ${k + 1}:${sliderVar(k + 1)}=v;break;`).join('')
   const setCases = info.sliders.map((s) => `case ${s.index}:${sliderVar(s.index)}=v;break;`).join('')
   return `(function(){
-const N=${memory};const M=new Float64Array(N+1);const G=new Float64Array(65537);
-const ix=(i)=>{i=Math.floor(i+1e-5);return i>=0&&i<N?i:N};
-const gix=(i)=>{i=Math.floor(i+1e-5);return i>=0&&i<65536?i:65536};
-const T=(x)=>Math.abs(x)>1e-5;
-const sqr=(x)=>x*x;
-const mod=(a,b)=>{a=Math.trunc(a);b=Math.trunc(b);return b?a%b:0};
-const memset=(d,v,n)=>{d=ix(d);n=Math.max(0,Math.min(Math.floor(n),N-d));M.fill(v,d,d+n);return d};
-const memcpy=(d,s,n)=>{d=ix(d);s=ix(s);n=Math.max(0,Math.min(Math.floor(n),N-d,N-s));M.copyWithin(d,s,s+n);return d};
-const memsetv=(d,vs)=>{d=Math.floor(d);vs.forEach((v,k)=>{M[ix(d+k)]=v});return 0};
-const memgetv=(d,n)=>0;
-const SER={w:true,buf:[],pos:0,rd(){return this.pos<this.buf.length?this.buf[this.pos++]:0}};
-const fmem=(d,n)=>{d=Math.floor(d);n=Math.max(0,Math.floor(n));for(let k=0;k<n;k++){const a=ix(d+k);if(SER.w)SER.buf.push(M[a]);else M[a]=SER.rd()}return n};
+${runtime(memory, ctx.strings)}
 let ${[...globals].map((g) => `${g}=0`).join(',')};
 const getspl=(i)=>{i=Math.floor(i);return i==0?g_spl0:i==1?g_spl1:0};
 const setspl=(i,v)=>{i=Math.floor(i);if(i==0)g_spl0=v;else if(i==1)g_spl1=v;return v};
@@ -163,4 +151,59 @@ return{
   memory:M,
 };
 })`
+}
+
+/** 実行時の部品（メモリ、真偽、余り、メモリの操作、@serialize の出し入れ、文字列と printf） */
+function runtime(memory: number, strings: string[]): string {
+  return `const N=${memory};const M=new Float64Array(N+1);const G=new Float64Array(65537);
+const ix=(i)=>{i=Math.floor(i+1e-5);return i>=0&&i<N?i:N};
+const gix=(i)=>{i=Math.floor(i+1e-5);return i>=0&&i<65536?i:65536};
+const T=(x)=>Math.abs(x)>1e-5;
+const sqr=(x)=>x*x;
+const mod=(a,b)=>{a=Math.trunc(a);b=Math.trunc(b);return b?a%b:0};
+const memset=(d,v,n)=>{d=ix(d);n=Math.max(0,Math.min(Math.floor(n),N-d));M.fill(v,d,d+n);return d};
+const memcpy=(d,s,n)=>{d=ix(d);s=ix(s);n=Math.max(0,Math.min(Math.floor(n),N-d,N-s));M.copyWithin(d,s,s+n);return d};
+const memsetv=(d,vs)=>{d=Math.floor(d);vs.forEach((v,k)=>{M[ix(d+k)]=v});return 0};
+const memgetv=(d,n)=>0;
+const SER={w:true,buf:[],pos:0,rd(){return this.pos<this.buf.length?this.buf[this.pos++]:0}};
+const fmem=(d,n)=>{d=Math.floor(d);n=Math.max(0,Math.floor(n));for(let k=0;k<n;k++){const a=ix(d+k);if(SER.w)SER.buf.push(M[a]);else M[a]=SER.rd()}return n};
+const STR=${JSON.stringify(strings)};const STRM=new Map();const OUT=[];
+const sget=(i)=>{i=Math.floor(i);if(STRM.has(i))return STRM.get(i);const k=i-${STR_BASE};return k>=0&&k<STR.length?STR[k]:''};
+const fmt=(a)=>{let n=1;return sget(a[0]).replace(/%([-+ 0#]*)(\\d*)(?:\\.(\\d+))?([diuxXfFgGeEsc%])/g,(m,fl,w,p,c)=>{if(c==='%')return '%';const v=a[n++]??0;let s;const pr=p===undefined?undefined:Number(p);
+switch(c){case 'd':case 'i':case 'u':s=String(Math.trunc(v));break;case 'x':s=(Math.trunc(v)>>>0).toString(16);break;case 'X':s=(Math.trunc(v)>>>0).toString(16).toUpperCase();break;
+case 'f':case 'F':s=v.toFixed(pr??6);break;case 'e':case 'E':s=v.toExponential(pr??6).replace(/e([+-])(\\d)$/,'e$10$2');if(c==='E')s=s.toUpperCase();break;
+case 'g':case 'G':s=String(Number(v.toPrecision(pr||6)));break;case 's':s=sget(v);if(pr!==undefined)s=s.slice(0,pr);break;case 'c':s=String.fromCharCode(Math.trunc(v));break}
+if(fl.includes('+')&&c!=='s'&&v>=0)s='+'+s;const width=Number(w||0);if(s.length<width){if(fl.includes('-'))s=s.padEnd(width);else if(fl.includes('0')&&c!=='s'){const neg=/^[-+]/.test(s)?s[0]:'';s=neg+s.slice(neg.length).padStart(width-neg.length,'0')}else s=s.padStart(width)}return s})};
+const prf=(a)=>{OUT.push(fmt(a));return 0};
+const sprf=(a)=>{STRM.set(Math.floor(a[0]),fmt(a.slice(1)));return a[0]};
+const strl=(i)=>sget(i).length;`
+}
+
+/** 前処理（<? … ?>）を動かし、printf で出した文字で置き換える（かたまりの間で変数と関数は共有する） */
+export function preprocess(text: string): string {
+  if (!text.includes('<?')) return text
+  const parts = text.split(/<\?([\s\S]*?)\?>/)
+  if (parts.some((p, i) => i % 2 === 0 && p.includes('<?'))) throw new Error('JSFX の前処理（<? ?>）が閉じていません')
+  let fns = new Map<string, FnDef>()
+  const bodies: Node[] = []
+  for (let i = 1; i < parts.length; i += 2) {
+    const r = Parser.parse(parts[i], fns)
+    fns = r.fns
+    bodies.push(r.body)
+  }
+  const ctx = newContext(fns, new Map())
+  const blocks = bodies.map((b, k) => {
+    const { code, result } = new Gen(ctx).body(b)
+    return `function b${k}(){OUT.length=0;${code}${result};return OUT.join('')}`
+  })
+  for (const g of ['g_spl0', 'g_spl1', 'g_srate']) ctx.globals.add(g)
+  const src = `(function(){${runtime(1 << 16, ctx.strings)}
+let ${[...ctx.globals].map((g) => `${g}=0`).join(',')};g_srate=48000;
+const getspl=()=>0,setspl=(i,v)=>v,getslider=()=>0,setslider=(i,v)=>v;
+${ctx.code.join('\n')}
+${blocks.join('\n')}
+return [${blocks.map((_, k) => `b${k}()`).join(',')}];
+})`
+  const out = (new Function(`return ${src}`)() as () => string[])()
+  return parts.map((p, i) => (i % 2 === 0 ? p : out[(i - 1) / 2])).join('')
 }

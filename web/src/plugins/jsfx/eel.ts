@@ -4,6 +4,7 @@
 
 export type Node =
   | { t: 'num'; v: number }
+  | { t: 'str'; v: string }
   | { t: 'var'; n: string }
   | { t: 'mem'; base: Node; idx: Node }
   | { t: 'gmem'; idx: Node }
@@ -32,7 +33,7 @@ export interface FnDef {
 
 // ---- 字句 ----
 
-type Tok = ({ k: 'num'; v: number } | { k: 'id'; v: string } | { k: 'op'; v: string } | { k: 'eof' }) & { line?: number }
+type Tok = ({ k: 'num'; v: number } | { k: 'str'; v: string } | { k: 'id'; v: string } | { k: 'op'; v: string } | { k: 'eof' }) & { line?: number }
 
 const OPS = ['===', '!==', '==', '!=', '<=', '>=', '<<', '>>', '&&', '||', '+=', '-=', '*=', '/=', '%=', '^=', '|=', '&=', '~=', '+', '-', '*', '/', '%', '^', '|', '&', '~', '<', '>', '=', '!', '?', ':', ';', ',', '(', ')', '[', ']']
 const CONSTS: Record<string, number> = { $pi: Math.PI, $e: Math.E, $phi: 1.618033988749895 }
@@ -111,8 +112,18 @@ export function tokenize(src: string): Tok[] {
     }
     if (c === '"') {
       let j = i + 1
-      while (j < src.length && src[j] !== '"') j += src[j] === '\\' ? 2 : 1
-      out.push({ k: 'num', v: 0 })
+      let v = ''
+      const esc: Record<string, string> = { n: '\n', t: '\t', r: '\r', '0': '\0' }
+      while (j < src.length && src[j] !== '"') {
+        if (src[j] === '\\' && j + 1 < src.length) {
+          v += esc[src[j + 1]] ?? src[j + 1]
+          j += 2
+        } else {
+          if (src[j] === '\n') line++
+          v += src[j++]
+        }
+      }
+      out.push({ k: 'str', v })
       i = j + 1
       continue
     }
@@ -329,6 +340,10 @@ export class Parser {
       this.p++
       return { t: 'num', v: t.v }
     }
+    if (t.k === 'str') {
+      this.p++
+      return { t: 'str', v: t.v }
+    }
     if (this.isOp('(')) {
       this.p++
       const s = this.seq([')'])
@@ -395,6 +410,9 @@ const BUILTIN: Record<string, (a: string[]) => string> = {
   spl: (a) => `getspl(${a[0]})`,
   slider: (a) => `getslider(${a[0]})`,
   slider_automate: () => '0',
+  printf: (a) => `prf([${a.join(',')}])`,
+  sprintf: (a) => `sprf([${a.join(',')}])`,
+  strlen: (a) => `strl(${a[0]})`,
   slider_next_chg: () => '-1',
 }
 
@@ -412,9 +430,14 @@ export interface GenContext {
   specs: Map<string, string>
   /** 書き出した関数のソース */
   code: string[]
+  /** 文字列の表（文字列の値は STR_BASE + 番号の数） */
+  strings: string[]
 }
 
-export const newContext = (fns: Map<string, FnDef>, alias: Map<string, string>): GenContext => ({ fns, alias, globals: new Set(), specs: new Map(), code: [] })
+/** 文字列の番号の始まり（EEL2 と同じく、文字列は数で表す） */
+export const STR_BASE = 90000
+
+export const newContext = (fns: Map<string, FnDef>, alias: Map<string, string>): GenContext => ({ fns, alias, globals: new Set(), specs: new Map(), code: [], strings: [] })
 
 /** 関数の中（名前空間、引数と local、static、instance、* の引数の名前空間） */
 interface Frame {
@@ -528,6 +551,11 @@ export class Gen {
         return { s: '', e: Number.isFinite(n.v) ? String(n.v) : '0' }
       case 'raw':
         return { s: '', e: n.e }
+      case 'str': {
+        let k = this.ctx.strings.indexOf(n.v)
+        if (k < 0) k = this.ctx.strings.push(n.v) - 1
+        return { s: '', e: String(STR_BASE + k) }
+      }
       case 'var':
         return { s: '', e: this.varName(n.n) }
       case 'mem': {
