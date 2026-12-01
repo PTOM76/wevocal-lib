@@ -101,6 +101,31 @@ pub fn read_plugin(path: &str) -> Option<Vec<u8>> {
     std::fs::read(canon).ok()
 }
 
+/// REAPER の JSFX の置き場所（Effects）。Windows は %APPDATA%\REAPER、macOS は ~/Library/Application Support/REAPER、Linux は ~/.config/REAPER
+fn reaper_effects() -> Option<PathBuf> {
+    let base = if cfg!(windows) {
+        std::env::var("APPDATA").ok().map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        std::env::var("HOME").ok().map(|h| PathBuf::from(h).join("Library/Application Support"))
+    } else {
+        std::env::var("XDG_CONFIG_HOME").ok().map(PathBuf::from).or_else(|| std::env::var("HOME").ok().map(|h| PathBuf::from(h).join(".config")))
+    }?;
+    Some(base.join("REAPER").join("Effects"))
+}
+
+/// REAPER の JSFX を読む（Effects からの相対のパス。拡張子が無ければ .jsfx も試す。Effects の外は読ませない）
+pub fn read_reaper_jsfx(rel: &str) -> Option<Vec<u8>> {
+    let root = std::fs::canonicalize(reaper_effects()?).ok()?;
+    let rel = rel.trim_start_matches(['/', '\\']);
+    for cand in [rel.to_string(), format!("{rel}.jsfx")] {
+        let Ok(p) = std::fs::canonicalize(root.join(&cand)) else { continue };
+        if p.starts_with(&root) && p.is_file() {
+            return std::fs::read(p).ok();
+        }
+    }
+    None
+}
+
 /** 音声ファイルを場所から読む（拡張子が音声のものだけ。ほかの DAW から読み込んだプロジェクトの、見つからない音声を元の場所から探す） */
 pub fn read_audio(path: &str) -> Option<Vec<u8>> {
     let lower = path.to_lowercase();

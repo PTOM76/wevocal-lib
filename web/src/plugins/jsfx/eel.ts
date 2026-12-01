@@ -534,6 +534,25 @@ export class Gen {
       const r = this.temp()
       return { s: `${g}=0;do{${b.s}${r}=${b.e};}while(T(${r})&&${g}++<1048576);`, e: '0' }
     }
+    // @serialize: file_var(h, 変数) は書くときは値を出し、読むときは変数に入れる（SER は compile.ts の出し入れ）
+    if (name === 'file_var') {
+      const target = args[1]
+      if (target?.t === 'var') {
+        const v = this.varName(target.n)
+        return { s: '', e: `(SER.w?(SER.buf.push(${v}),1):(${v}=SER.rd(),1))` }
+      }
+      if (target?.t === 'mem') {
+        const { s, e } = this.all([target.base, target.idx])
+        const t = this.temp()
+        return { s: `${s}${t}=ix(${e[0]}+${e[1]});`, e: `(SER.w?(SER.buf.push(M[${t}]),1):(M[${t}]=SER.rd(),1))` }
+      }
+      return { s: '', e: '0' }
+    }
+    if (name === 'file_mem') {
+      const { s, e } = this.all(args.slice(1, 3))
+      return { s, e: `fmem(${e[0] ?? 0},${e[1] ?? 0})` }
+    }
+    if (name === 'file_avail') return { s: '', e: '(SER.w?-1:SER.buf.length-SER.pos)' }
     const fn = this.fns.get(name.replace(/^.*\./, ''))
     const { s, e } = this.all(args)
     if (fn) return { s, e: `f_${safe(fn.name)}(${fn.params.map((_, i) => e[i] ?? '0').join(',')})` }

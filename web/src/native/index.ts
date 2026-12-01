@@ -116,3 +116,10 @@ export async function nativeLaunchFiles(): Promise<File[]> {
   }
   return files
 }
+
+/** REAPER の JSFX のテキスト（ネイティブ版。REAPER の Effects からの相対のパス）。無ければ null */
+export async function readReaperJsfx(path: string): Promise<string | null> {
+  if (!isNative()) return null
+  const r = await fetch(`${NATIVE_BASE}/jsfx/file?path=${encodeURIComponent(path)}`).catch(() => null)
+  return r?.ok ? r.text() : null
+}

@@ -4,6 +4,35 @@ import { PluginError } from '../validate'
 import type { PluginPackage } from '../external'
 import { processorName, type PluginManifest } from '../../../../plugin-sdk'
 import { compileJsfx, parseJsfx, type JsfxInfo, type JsfxSlider } from './compile'
+import { readReaperJsfx } from '../../native'
+
+/** import のファイルのテキストを返す（無ければ null）。既定はネイティブ版の REAPER の Effects から読む */
+export type JsfxResolve = (path: string) => Promise<string | null>
+
+/** import を取り込む（取り込んだファイルの区切りを、元の区切りの前に足す。入れ子も。見つからなければエラー） */
+async function withImports(info: JsfxInfo, dir: string, resolve: JsfxResolve, seen: Set<string>): Promise<void> {
+  for (const imp of info.imports) {
+    const cands = [...new Set([dir + imp, imp])]
+    let found: { path: string; text: string } | null = null
+    for (const c of cands) {
+      if (seen.has(c)) {
+        found = { path: c, text: '' }
+        break
+      }
+      const text = await resolve(c)
+      if (text !== null) {
+        found = { path: c, text }
+        break
+      }
+    }
+    if (!found) throw new Error(`import ${imp} が見つかりません`)
+    if (seen.has(found.path)) continue
+    seen.add(found.path)
+    const sub = parseJsfx(found.text)
+    await withImports(sub, found.path.includes('/') ? found.path.slice(0, found.path.lastIndexOf('/') + 1) : '', resolve, seen)
+    for (const [name, body] of Object.entries(sub.sections)) info.sections[name] = body + (info.sections[name] ?? '')
+  }
+}
 
 export { parseJsfx, compileJsfx } from './compile'
 
@@ -24,6 +53,10 @@ function processorSource(id: string, info: JsfxInfo, body: string): string {
   const defaults = info.sliders.map((s) => [s.index, s.default])
   return `// JSFX「${info.desc.replace(/[\r\n]/g, ' ')}」を変換したもの
 const make = ${body};
+// 状態（@serialize の値の並び）と base64 の出し入れ（AudioWorklet には btoa が無い）
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+function toB64(f) { const b = new Uint8Array(f.buffer); let s = ''; for (let i = 0; i < b.length; i += 3) { const n = (b[i] << 16) | ((b[i + 1] || 0) << 8) | (b[i + 2] || 0); s += B64[n >> 18 & 63] + B64[n >> 12 & 63] + (i + 1 < b.length ? B64[n >> 6 & 63] : '=') + (i + 2 < b.length ? B64[n & 63] : '=') } return s }
+function fromB64(s) { const clean = s.replace(/=+$/, ''); const out = new Uint8Array(Math.floor(clean.length * 3 / 4)); let o = 0; for (let i = 0; i < clean.length; i += 4) { const n = (B64.indexOf(clean[i]) << 18) | (B64.indexOf(clean[i + 1]) << 12) | ((B64.indexOf(clean[i + 2]) & 63) << 6) | (B64.indexOf(clean[i + 3]) & 63); if (o < out.length) out[o++] = n >> 16 & 255; if (o < out.length) out[o++] = n >> 8 & 255; if (o < out.length) out[o++] = n & 255 } return new Float64Array(out.buffer, 0, Math.floor(out.length / 8)) }
 class JsfxProcessor extends AudioWorkletProcessor {
   static get parameterDescriptors() { return ${JSON.stringify(descriptors)} }
   constructor(o) {
@@ -37,9 +70,19 @@ class JsfxProcessor extends AudioWorkletProcessor {
       this.fx.env(sampleRate, 128)
       for (const [i, v] of ${JSON.stringify(defaults)}) this.fx.setSlider(i, v)
       this.fx.init()
+      // 保存してあった状態を読む（REAPER と同じく @init のあと、@slider の前）
+      const st = o.processorOptions && o.processorOptions.state
+      if (st && this.fx.hasSerialize) this.fx.load(fromB64(st))
+      this.saved = st || ''
       this.fx.slider()
     } catch (e) { this.fail(e) }
-    this.port.onmessage = (e) => { if (e.data && '__wevocalPause' in e.data) this.paused = !!e.data.__wevocalPause }
+    this.since = 0
+    this.port.onmessage = (e) => {
+      if (e.data && '__wevocalPause' in e.data) this.paused = !!e.data.__wevocalPause
+      if (e.data && '__wevocalSetState' in e.data && !this.failed) {
+        try { const v = e.data.__wevocalSetState; if (v && this.fx.hasSerialize) { this.fx.load(fromB64(v)); this.fx.slider() } this.saved = v || '' } catch (err) { this.fail(err) }
+      }
+    }
   }
   fail(e) {
     this.failed = true
@@ -65,6 +108,13 @@ class JsfxProcessor extends AudioWorkletProcessor {
       this.fx.env(sampleRate, n)
       this.fx.block()
       for (let i = 0; i < n; i++) this.fx.sample(L, R, i)
+      // 状態が変わっていたら知らせる（つまみが変わったときと、約 1 秒ごと）
+      this.since += n
+      if (this.fx.hasSerialize && (changed || this.since >= sampleRate)) {
+        this.since = 0
+        const st = toB64(this.fx.save())
+        if (st !== this.saved) { this.saved = st; this.port.postMessage({ __wevocalState: st }) }
+      }
     } catch (e) { this.fail(e) }
     return true
   }
@@ -98,12 +148,14 @@ function paramOf(s: JsfxSlider, lang: Record<string, Record<string, string>>): P
 }
 
 /** JSFX のテキストからパッケージを作る。変換できないとき、動かして止まるときは PluginError('jsfx') */
-export async function jsfxPackage(text: string, fileName: string): Promise<PluginPackage> {
+export async function jsfxPackage(text: string, fileName: string, resolve: JsfxResolve = readReaperJsfx): Promise<PluginPackage> {
   let info: JsfxInfo
   let body: string
   let latency = 0
   try {
     info = parseJsfx(text)
+    const path = fileName.replace(/\\/g, '/')
+    await withImports(info, path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '', resolve, new Set([path]))
     body = compileJsfx(info)
     // 一度動かして、変換の誤りを見つける。遅れ（pdc_delay）もここで読む
     const fx = (new Function(`return ${body}`)() as () => { env(sr: number, bs: number): void; setSlider(i: number, v: number): void; init(): void; slider(): void; block(): void; sample(L: Float32Array, R: Float32Array, i: number): void; latency(): number })()

@@ -2,9 +2,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Box, Button, IconButton, Tab, Tabs, TextField, Typography } from '@mui/material'
 import { pevenFont } from 'pevenmui'
-import { fetchPackage, fxText, installPackage, installedInstruments, installedPlugins, installedTools, pluginSource, pluginsVersion, removePlugin, subscribePlugins, updatePlugin, vstPackage, vstPackageFromFile, vstPackageFromUrl, wamPackageFromUrl, jsfxPackageFromFile, jsfxPackageFromUrl, type PluginPackage } from '../plugins'
+import { fetchPackage, fxText, installPackage, installedInstruments, installedPlugins, installedTools, pluginSource, pluginsVersion, removePlugin, subscribePlugins, updatePlugin, vstPackage, vstPackageFromFile, vstPackageFromUrl, wamPackageFromUrl, jsfxPackage, jsfxPackageFromUrl, type PluginPackage } from '../plugins'
 import PluginConfirmDialog, { pluginErrorText as errorText } from './PluginConfirmDialog'
-import { isNativeVst, pickVstFolder, readNativeVst, scanNativeVst, setVstFolders, vstFolders, type NativeVst } from '../native'
+import { isNativeVst, readReaperJsfx, pickVstFolder, readNativeVst, scanNativeVst, setVstFolders, vstFolders, type NativeVst } from '../native'
 import { canInstall as installable, catalogPackage, useCatalog, type CatalogPlugin } from './pluginCatalog'
 
 /** この画面が使う訳文のキー（アプリの訳文に同じキーを置く） */
@@ -108,14 +108,22 @@ export default function PluginManager(p: PluginManagerProps) {
       if (fileInput.current) fileInput.current.value = ''
     }
   }
-  /** JSFX のファイルを選んだとき */
-  const pickJsfx = async (file: File | undefined) => {
+  /** JSFX のファイルを選んだとき（import で取り込むファイル（.jsfx-inc）も一緒に選べる） */
+  const pickJsfx = async (picked: FileList | null | undefined) => {
+    const files = [...(picked ?? [])]
+    const file = files.find((f) => !/\.jsfx-inc$/i.test(f.name)) ?? files[0]
     if (!file) return
     setBusy(true)
     setError('')
     setWarning('')
     try {
-      await offer(await jsfxPackageFromFile(file))
+      // import は、一緒に選んだファイルから名前で探し、無ければ REAPER の Effects（ネイティブ版）から探す
+      const byName = new Map(files.map((f) => [f.name.toLowerCase(), f]))
+      const resolve = async (path: string) => {
+        const f = byName.get(path.split('/').pop()!.toLowerCase())
+        return f ? f.text() : readReaperJsfx(path)
+      }
+      await offer(await jsfxPackage(await file.text(), file.name, resolve))
     } catch (e) {
       setError(errorText(t, e))
     } finally {
@@ -216,7 +224,7 @@ export default function PluginManager(p: PluginManagerProps) {
         </Button>
       </Box>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-        <input ref={jsfxInput} type="file" accept=".jsfx,.txt,.eel,text/plain" hidden onChange={(e) => void pickJsfx(e.target.files?.[0])} />
+        <input ref={jsfxInput} type="file" accept=".jsfx,.jsfx-inc,.txt,.eel,text/plain" hidden multiple onChange={(e) => void pickJsfx(e.target.files)} />
         <Button size="small" disabled={busy} onClick={() => jsfxInput.current?.click()}>
           {t('plugins.jsfx.pick')}
         </Button>

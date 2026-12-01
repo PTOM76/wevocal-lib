@@ -22,8 +22,10 @@ export interface JsfxInfo {
   sliders: JsfxSlider[]
   /** 区切りの名前（init、slider など）→ 中身 */
   sections: Record<string, string>
-  /** 対応しないもの（import、@gfx など）。導入のときに知らせる */
+  /** 対応しないもの（@gfx など） */
   unsupported: string[]
+  /** import で取り込むファイル（Effects からの相対か、このファイルからの相対） */
+  imports: string[]
 }
 
 /** slider1:gain=0<-12,12,0.1{A,B}>-Gain (dB) */
@@ -60,6 +62,7 @@ export function parseJsfx(text: string): JsfxInfo {
   const sliders: JsfxSlider[] = []
   const sections: Record<string, string> = {}
   const unsupported: string[] = []
+  const imports: string[] = []
   let desc = ''
   let current: string | null = null
   for (const raw of text.split(/\r?\n/)) {
@@ -82,10 +85,11 @@ export function parseJsfx(text: string): JsfxInfo {
       const sl = parseSlider(Number(s[1]), s[2])
       if (sl) sliders.push(sl)
     }
-    if (/^import\s/i.test(line)) unsupported.push(line)
+    const imp = /^import\s+(.+)$/i.exec(line)
+    if (imp) imports.push(imp[1].trim())
   }
   if (sections.gfx !== undefined) unsupported.push('@gfx')
-  return { desc, sliders: sliders.sort((a, b) => a.index - b.index), sections, unsupported }
+  return { desc, sliders: sliders.sort((a, b) => a.index - b.index), sections, unsupported, imports }
 }
 
 /** EEL2 の区切りを読み、関数の定義をまとめる（関数はどの区切りで定義してもよい。先に読んだ区切りの関数を、後の区切りで使える） */
@@ -136,6 +140,8 @@ const memset=(d,v,n)=>{d=ix(d);n=Math.max(0,Math.min(Math.floor(n),N-d));M.fill(
 const memcpy=(d,s,n)=>{d=ix(d);s=ix(s);n=Math.max(0,Math.min(Math.floor(n),N-d,N-s));M.copyWithin(d,s,s+n);return d};
 const memsetv=(d,vs)=>{d=Math.floor(d);vs.forEach((v,k)=>{M[ix(d+k)]=v});return 0};
 const memgetv=(d,n)=>0;
+const SER={w:true,buf:[],pos:0,rd(){return this.pos<this.buf.length?this.buf[this.pos++]:0}};
+const fmem=(d,n)=>{d=Math.floor(d);n=Math.max(0,Math.floor(n));for(let k=0;k<n;k++){const a=ix(d+k);if(SER.w)SER.buf.push(M[a]);else M[a]=SER.rd()}return n};
 let ${[...globals].map((g) => `${g}=0`).join(',')};
 const getspl=(i)=>i==0?g_spl0:i==1?g_spl1:0;
 function getslider(i){switch(Math.floor(i)){${sliderCases}}return 0}
@@ -147,6 +153,9 @@ return{
   setSlider(i,v){switch(i){${setCases}}},
   env(sr,bs){g_srate=sr;g_samplesblock=bs;g_num_ch=2;},
   latency(){return g_pdc_delay},
+  hasSerialize:${bodies.serialize ? 'true' : 'false'},
+  save(){SER.w=true;SER.buf=[];SER.pos=0;s_serialize();return Float64Array.from(SER.buf)},
+  load(a){SER.w=false;SER.buf=Array.from(a);SER.pos=0;s_serialize();SER.w=true;SER.buf=[]},
   memory:M,
 };
 })`

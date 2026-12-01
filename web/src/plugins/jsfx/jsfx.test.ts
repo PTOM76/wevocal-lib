@@ -143,6 +143,58 @@ spl0 = spl0;
     expect(pkg.processor).toContain('registerProcessor')
   })
 
+  it('@serialize で状態を書き出し、別のインスタンスで読み込む（file_var、file_mem、file_avail）', () => {
+    const src = `desc:State
+@init
+learned = 0;
+mem = 100;
+@sample
+learned += 1;
+mem[0] = 5; mem[1] = 6;
+@serialize
+file_var(0, learned);
+file_mem(0, mem, 2);
+avail = file_avail(0);
+`
+    type Ser = Fx & { save(): Float64Array; load(a: Float64Array): void; hasSerialize: boolean }
+    const a = load(src) as Ser
+    run(a, [0, 0, 0])
+    const saved = a.save()
+    expect([...saved]).toEqual([3, 5, 6])
+    const b = load(src) as Ser
+    expect(b.hasSerialize).toBe(true)
+    b.load(saved)
+    const again = b.save()
+    expect([...again]).toEqual([3, 5, 6])
+  })
+
+  it('processor の中の base64 の出し入れが元に戻る', async () => {
+    const pkg = await jsfxPackage('desc:B\n@serialize\nfile_var(0, x);\n', 'b.jsfx')
+    const code = pkg.processor.split('class JsfxProcessor')[0].replace(/^const make = [\s\S]*?\n\}\)\n;?/m, '')
+    const { toB64, fromB64 } = new Function(`${code.slice(code.indexOf('const B64'))}; return { toB64, fromB64 }`)() as { toB64(f: Float64Array): string; fromB64(s: string): Float64Array }
+    for (const v of [[], [1], [1.5, -2, 3e10], [0.1, 0.2, 0.3, 0.4, 0.5]]) {
+      const f = Float64Array.from(v)
+      const s = toB64(f)
+      expect(s).toBe(Buffer.from(f.buffer).toString('base64'))
+      expect([...fromB64(s)]).toEqual(v)
+    }
+  })
+
+  it('import を取り込む（同じフォルダー、Effects からの相対、入れ子）。見つからなければエラー', async () => {
+    const files: Record<string, string> = {
+      'mine/util.jsfx-inc': 'import common/base.jsfx-inc\n@init\nfunction twice(x) ( base(x) * 2; );\n',
+      'common/base.jsfx-inc': '@init\nfunction base(x) ( x + 1; );\n',
+    }
+    const resolve = async (p: string) => files[p] ?? null
+    const pkg = await jsfxPackage('desc:Uses import\nimport util.jsfx-inc\n@init\nk = twice(3);\n@sample\nspl0 = k;\n', 'mine/main.jsfx', resolve)
+    const body = pkg.processor.slice(pkg.processor.indexOf('const make = ') + 13, pkg.processor.indexOf('\n// 状態'))
+    const fx = (new Function(`return ${body.replace(/;\s*$/, '')}`)() as () => Fx)()
+    fx.env(48000, 1)
+    fx.init()
+    expect(run(fx, [0])[0][0]).toBe(8)
+    await expect(jsfxPackage('desc:X\nimport nothing.jsfx-inc\n@sample\n', 'x.jsfx', resolve)).rejects.toMatchObject({ code: 'jsfx' })
+  })
+
   it('変換できないときは jsfx のエラー', async () => {
     await expect(jsfxPackage('desc:Bad\n@sample\nspl0 = (1 + ;\n', 'bad.jsfx')).rejects.toMatchObject({ code: 'jsfx' })
   })
