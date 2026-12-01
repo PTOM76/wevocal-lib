@@ -39,8 +39,8 @@ export async function vstPackageWith(wasm: ArrayBuffer, dll: ArrayBuffer, fileNa
   // DLL を読み込んで調べるのは Worker（重い DLL で画面を止めない。inspect.ts）
   let info: VstInspection
   try {
-    // ネイティブ版は、ネイティブ側で開いて調べる（エミュレーターで動かない VST も導入できる）。開けなければエミュレーターで調べる
-    info = (isNative() ? await inspectNative(dll, fileName).catch(() => null) : null) ?? (await inspectVst(wasm, dll))
+    // ネイティブ版は、ネイティブ側で開いて調べる（エミュレーターで動かない VST も導入できる）。開けないときはネイティブ側の理由を出す
+    info = isNative() ? await inspectNative(dll, fileName) : await inspectVst(wasm, dll)
   } catch (e) {
     // DLL でない、エミュレーターが対応していない命令や API を使っている、など。理由をそのまま添える
     console.error('Failed to initialize VST plugin', { fileName, error: e })
