@@ -37,6 +37,8 @@ export default function FxChainDialog(p: {
   lang: string
   open: boolean
   /** 掛けている先の名前（トラック名か「マスター」） */
+  /** 窓の名前（位置を覚える名前。複数の FX の列を別々の窓で開くとき、トラックごとに分ける。既定は fx） */
+  windowName?: string
   name: string
   slots: FxSlot[]
   /** 変えた列。merge はつまみのドラッグ中にまとめる履歴のキー（無ければ 1 回ごとに残す） */
@@ -213,7 +215,7 @@ export default function FxChainDialog(p: {
 
   return (
     // 設定に従って、別の窓（ポップアップ）にも出せる（PevenMUI の WindowDialog）
-    <WindowDialog open={p.open} onClose={p.onClose} title={t('fx.title', { name: p.name })} name="fx" dockable={!mobile} width={900} height={560} fixedHeight dialogProps={{ fullWidth: true, maxWidth: 'md' }}>
+    <WindowDialog open={p.open} onClose={p.onClose} title={t('fx.title', { name: p.name })} name={p.windowName ?? 'fx'} dockable={!mobile} width={900} height={560} fixedHeight dialogProps={{ fullWidth: true, maxWidth: 'md' }}>
       <DialogContent sx={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         <Box sx={{ display: 'flex', flex: 1, flexDirection: { xs: 'column', sm: 'row' }, gap: 2, minHeight: 0 }}>
           {/* 列にフォーカスがあるとき、Delete で削除、Ctrl+C、Ctrl+V、Ctrl+D でコピー、貼り付け、複製 */}
