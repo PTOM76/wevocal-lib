@@ -154,7 +154,7 @@ export class Parser {
     ps.lines = src.split('\n')
     if (fns) for (const [k, v] of fns) ps.fns.set(k, v)
     const body = ps.seq([])
-    if (ps.peek().k !== 'eof') throw this.err(`EEL2: unexpected '${ps.text(ps.peek())}'`)
+    if (ps.peek().k !== 'eof') throw ps.err(`EEL2: unexpected '${ps.text(ps.peek())}'`)
     return { body, fns: ps.fns }
   }
 
