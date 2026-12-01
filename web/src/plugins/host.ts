@@ -80,6 +80,8 @@ export const chainLatency = (slots: FxSlot[] | undefined, sampleRate: number, re
     .filter((s) => s.on)
     .reduce((sum, s) => {
       const p = findPlugin(s.plugin)
+      // 書き出し専用のプラグインは、再生では素通しなので遅れない（createFxChain の build）
+      if (realtime && p?.manifest.realtime === false) return sum
       const ring = realtime && p?.manifest.format === 'vst' && isNativeVst() && !emulatedVst.has(p.manifest.id) ? NATIVE_DELAY : 0
       return sum + ring + (p?.latency ? p.latency(s.values) : (p?.manifest.latency ?? 0))
     }, 0) / sampleRate
