@@ -36,7 +36,8 @@ export default function PluginGui(p: {
       return
     }
     setState('loading')
-    void p.plugin.mountGui!(host.current!, latest.current.values, (id, v) => latest.current.onChange(id, v), { initial: latest.current.state, onState: (st) => latest.current.onState?.(st) }).then((h) => {
+    // 開けずに失敗したときも、標準の画面にする
+    void p.plugin.mountGui!(host.current!, latest.current.values, (id, v) => latest.current.onChange(id, v), { initial: latest.current.state, onState: (st) => latest.current.onState?.(st) }).catch(() => null).then((h) => {
       if (dead) return h?.dispose()
       handle.current = h
       setState(h ? 'ok' : 'none')

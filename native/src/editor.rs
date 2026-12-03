@@ -53,6 +53,22 @@ fn close_window(hwnd: HWND) {
     unsafe { DestroyWindow(hwnd) };
 }
 
+/// 親と兄弟（WebView2 のウィンドウ）に、子と兄弟の部分を描かないスタイルを付ける（無いと WebView2 が埋め込んだ画面の上に描いて隠す）
+unsafe fn clip_siblings(parent: HWND, own: HWND) {
+    let style = GetWindowLongW(parent, GWL_STYLE) as u32;
+    if style & WS_CLIPCHILDREN == 0 {
+        SetWindowLongW(parent, GWL_STYLE, (style | WS_CLIPCHILDREN) as i32);
+    }
+    let mut c = GetWindow(parent, GW_CHILD);
+    while !c.is_null() {
+        let s = GetWindowLongW(c, GWL_STYLE) as u32;
+        if c != own && s & WS_CLIPSIBLINGS == 0 {
+            SetWindowLongW(c, GWL_STYLE, (s | WS_CLIPSIBLINGS) as i32);
+        }
+        c = GetWindow(c, GW_HWNDNEXT);
+    }
+}
+
 /// プラグイン id の画面が開いているか
 pub fn is_open(id: u32) -> bool {
     OPEN.lock().unwrap().iter().any(|o| o.id == id)
@@ -107,6 +123,7 @@ pub fn open(id: u32, title: &str, owner: isize, embed: Option<(i32, i32)>, open:
         AdjustWindowRectEx(&mut r, style, 0, 0);
         if embed.is_some() {
             // 埋め込むときは枠が無いので中身の大きさのまま。WebView2 より手前に置く
+            clip_siblings(owner as HWND, hwnd);
             SetWindowPos(hwnd, HWND_TOP, 0, 0, w, h, SWP_NOMOVE);
         } else {
             SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER);
